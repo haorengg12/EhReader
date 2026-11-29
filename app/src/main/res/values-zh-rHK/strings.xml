@@ -648,7 +648,7 @@
     <string name="settings_compatibility_restore_downloads">匯入舊版本畫廊</string>
     <string name="settings_compatibility_restore_downloads_summary">遷移綠E或白Ev1.8.14的本機畫廊（測試）</string>
     <string name="settings_compatibility_unavailable">此功能暫未開放</string>
-    <string name="settings_download_restore_report">恢復 %1$d 項，跳過 %2$d 項，失敗 %3$d 項。</string>
+    <string name="settings_download_restore_report">新增 %1$d 項，修復 %2$d 項，跳過 %3$d 項，失敗 %4$d 項。</string>
     <string name="settings_download_clean_redundancy_report">清理 %1$d 項，跳過 %2$d 項，失敗 %3$d 項。</string>
     <string name="settings_download_maintenance_stopped">請暫停下載並等待其他檔案操作完成後重試。</string>
     <string name="settings_download_clean_redundancy_failed">下載目錄無法使用或清理失敗。</string>

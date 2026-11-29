@@ -7,12 +7,27 @@ import com.hippo.ehviewer.spider.encodeSpiderInfo
 import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GalleryRecoveryFileTest {
+    @Test fun onlyMatchingPrimaryIdentityAllowsSkippingAnExistingDownload() {
+        val info = SpiderInfo(123, "token", 2, downloadFormat = "cbz")
+        fun identity(name: String = ".ehreader", gid: Long = 123, token: String? = "token", pages: Int? = 2) = GalleryRecoveryFile.identity(name, info, gid, token, pages)
+        assertTrue(identity().matchingMarker)
+        assertFalse(identity(".ehreader.bak").matchingMarker)
+        assertFalse(identity(".ehreader.part").matchingMarker)
+        assertFalse(identity(pages = 3).matchingMarker)
+        assertThrows(IllegalStateException::class.java) { identity(gid = 456) }
+        assertThrows(IllegalStateException::class.java) { identity(token = "other") }
+        info.token = null
+        assertFalse(identity().matchingMarker)
+        assertEquals("token", identity().token)
+    }
+
     @Test fun publishesAndReplacesMarkerWithoutLeavingOldCopies() {
         val directory = MemoryGalleryFile("123")
         GalleryRecoveryFile.write(directory, byteArrayOf(1, 2))

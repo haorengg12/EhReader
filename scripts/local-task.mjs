@@ -9,6 +9,7 @@ import { evidenceHash, fingerprint, reusableResult } from './check-results.mjs';
 import { acceptanceReport } from './local-acceptance-report.mjs';
 import { writeRecord } from './task-records.mjs';
 import { failureKind, retryable } from './task-recovery.mjs';
+import { parseAppVersion } from './version-policy.mjs';
 
 export const IMAGE = 'ehreader-build:ubuntu24-jdk21-sdk36-ndk29';
 const defaultRepo = fileURLToPath(new URL('../', import.meta.url));
@@ -124,7 +125,8 @@ export async function runTask({ repo = defaultRepo, task, files, executor = comm
         mkdirSync(attemptDir);
         const versionFile = path.join(repo, 'app/build.gradle.kts');
         const gradle = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '';
-        state = { schema: 1, repo, task, files: scope, status: 'running', version: `${gradle.match(/versionName\s*=\s*"([^"]+)"/)?.[1] ?? '未知'} / ${gradle.match(/versionCode\s*=\s*(\d+)/)?.[1] ?? '未知'}`, head: git(repo, ['rev-parse', 'HEAD']).trim(), results: [], gaps: [...plan.gaps], history: previous ? [...previous.history, { status: previous.status, results: previous.results }] : [] };
+        const { name, code } = gradle ? parseAppVersion(gradle) : { name: '未知', code: '未知' };
+        state = { schema: 1, repo, task, files: scope, status: 'running', version: `${name} / ${code}`, head: git(repo, ['rev-parse', 'HEAD']).trim(), results: [], gaps: [...plan.gaps], history: previous ? [...previous.history, { status: previous.status, results: previous.results }] : [] };
         state.summary = summary || previous?.summary;
         const before = sourceSnapshot(repo);
         writeFileSync(path.join(attemptDir, 'source-before.json'), json(before));

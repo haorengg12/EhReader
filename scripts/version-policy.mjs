@@ -1,17 +1,25 @@
 // Copyright (C) 2026 haorengg12. SPDX-License-Identifier: GPL-3.0-only
 import assert from 'node:assert/strict';
 
-/** 唯一版本来源；第四位用于测试包，不把版本数字猜测为 versionCode。 */
+/** 新版按四段两位计算编号，历史提交保留其实际发布的固定编号。 */
 export function parseAppVersion(source) {
     const names = [...source.matchAll(/^\s*versionName\s*=\s*"([^"\n]+)"\s*$/gm)];
-    const codes = [...source.matchAll(/^\s*versionCode\s*=\s*(\d+)\s*$/gm)];
+    const codes = [...source.matchAll(/^[ \t]*versionCode[ \t]*=[ \t]*([^\r\n]+)/gm)];
     assert.equal(names.length, 1, 'Exactly one versionName is required');
     assert.equal(codes.length, 1, 'Exactly one versionCode is required');
     const name = names[0][1];
     assert.match(name, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.([1-9]\d*))?$/);
     const parts = name.split('.').map(Number);
     assert(parts.every(Number.isSafeInteger), 'Version component is too large');
-    const code = Number(codes[0][1]);
+    const expression = codes[0][1].trim();
+    let code;
+    if (expression === 'ehReaderVersionCode(requireNotNull(versionName))') {
+        assert(parts.every(part => part <= 99), 'Each version component must fit two digits');
+        code = parts[0] * 1000000 + parts[1] * 10000 + parts[2] * 100 + (parts[3] ?? 0);
+    } else {
+        assert.match(expression, /^\d+$/, 'Unknown versionCode expression');
+        code = Number(expression);
+    }
     assert(Number.isSafeInteger(code) && code > 0 && code <= 2100000000, 'Invalid versionCode');
     return { name, code, tag: `v${name}` };
 }

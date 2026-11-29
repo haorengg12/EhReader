@@ -39,12 +39,55 @@ class GalleryMaintenanceTest {
         f.archive(f.directory(123), 123)
         f.identities[123] = RecoveryIdentity(123, "token", 2)
         val result = f.restore()
-        assertEquals(1, result.restored)
+        assertEquals(1, result.added)
         val item = f.restored.single()
         assertEquals("cosplay/123/123.cbz", item.location.actualPath)
         assertEquals("complete", item.location.phase)
         assertEquals(2, item.finished)
         assertEquals(2, item.location.manifest!!.lines().size)
+    }
+
+    @Test fun repeatedRestoreSkipsMatchingDownloadWithoutOpeningContentOrWriting() = runBlocking {
+        val f = Fixture()
+        val dir = f.directory(123)
+        f.archive(dir, 123)
+        f.identities[123] = RecoveryIdentity(123, "token", 2, "cbz", matchingMarker = true)
+        assertEquals(1, f.restore().added)
+        f.locations[123] = f.restored.single().location
+        f.downloads += 123
+        // 即使成品后来损坏，正常登记项也不会在重复恢复时重新校验成品。
+        dir.put("123.cbz", byteArrayOf(1, 2))
+        val listsBefore = dir.listCount
+        assertEquals(MaintenanceResult(skipped = 1), f.restore())
+        assertEquals(listsBefore, dir.listCount)
+        assertEquals(1, f.restored.size)
+    }
+
+    @Test fun repairsExistingDownloadWithFallbackIdentityThenSkipsOnNextScan() = runBlocking {
+        val f = Fixture()
+        val dir = f.directory(123)
+        f.archive(dir, 123)
+        f.downloads += 123
+        val identity = RecoveryIdentity(123, "token", 2, "cbz")
+        f.identities[123] = identity
+        f.locations[123] = DownloadDirname(123, "cosplay/123", "root://selected", actualPath = "cosplay/123/123.cbz", phase = "complete", expectedPages = 2)
+        assertEquals(MaintenanceResult(repaired = 1), f.restore())
+        f.identities[123] = identity.copy(matchingMarker = true)
+        assertEquals(MaintenanceResult(skipped = 1), f.restore())
+        dir.children.remove("123.cbz")
+        assertEquals(MaintenanceResult(repaired = 1), f.restore())
+        assertEquals(0, f.restored.last().finished)
+        assertEquals("pending", f.restored.last().location.phase)
+    }
+
+    @Test fun existingLocationWithoutDownloadStillInspectsAndAdds() = runBlocking {
+        val f = Fixture()
+        val dir = f.directory(123)
+        dir.put("00000001.jpg")
+        f.identities[123] = RecoveryIdentity(123, "token", 1, "images", matchingMarker = true)
+        f.locations[123] = DownloadDirname(123, "cosplay/123", "root://selected", actualPath = "cosplay/123", format = "images", phase = "complete")
+        assertEquals(MaintenanceResult(added = 1), f.restore())
+        assertEquals(1, f.restored.single().finished)
     }
 
     @Test fun restoresNumberedImagesAndInfersPageCountFromComicIdentity() = runBlocking {
@@ -53,7 +96,7 @@ class GalleryMaintenanceTest {
         dir.put("00000001.jpg")
         dir.put("00000002.png")
         f.identities[123] = RecoveryIdentity(123, "token", 0)
-        assertEquals(1, f.restore().restored)
+        assertEquals(1, f.restore().added)
         assertEquals("images", f.restored.single().location.format)
         assertEquals(2, f.restored.single().identity.pages)
         assertEquals("cosplay/123", f.restored.single().location.actualPath)
@@ -64,7 +107,7 @@ class GalleryMaintenanceTest {
         val temp = f.directory(123).createDirectory("123_abcdef_tmp")!!
         temp.put("00000002.jpg")
         f.identities[123] = RecoveryIdentity(123, "token", 3, "images")
-        assertEquals(1, f.restore().restored)
+        assertEquals(1, f.restore().added)
         val item = f.restored.single()
         assertEquals("downloading", item.location.phase)
         assertEquals("images", item.location.format)
@@ -81,7 +124,7 @@ class GalleryMaintenanceTest {
         val digest = GalleryArchive.digest(temp.children.getValue("00000001.jpg").openInputStream())
         f.identities[123] = RecoveryIdentity(123, "token", 1, "cbz")
         f.locations[123] = DownloadDirname(123, "cosplay/123", "root://selected", tempPath = "cosplay/123/123_abcdef_tmp", phase = "publishing", expectedPages = 1, manifest = "00000001.jpg:$digest")
-        assertEquals(1, f.restore().restored)
+        assertEquals(1, f.restore().added)
         assertEquals("publishing", f.restored.single().location.phase)
         assertEquals(f.locations[123]!!.manifest, f.restored.single().location.manifest)
     }
@@ -116,7 +159,7 @@ class GalleryMaintenanceTest {
         f.root.createDirectory("123-title")!!.put(".ehviewer")
         f.directory(123, "temp_read").put("00000001.jpg")
         f.directory(456, "personal").put("00000001.jpg")
-        assertEquals(0, f.restore().restored)
+        assertEquals(0, f.restore().added)
         assertEquals(0, f.clean().removed)
         assertEquals(3, f.root.children.size)
     }
@@ -154,11 +197,13 @@ class GalleryMaintenanceTest {
         f.restore()
         val candidate = f.restored.single().location
         f.restored.clear()
+        f.downloads += 123
+        f.identities[123] = RecoveryIdentity(123, "token", 2, "cbz", matchingMarker = true)
         f.locations[123] = candidate.copy(rootUri = "root://other", manifest = "different")
         assertEquals(1, f.engine { true }.restore { f.restored += it }.failed)
         assertTrue(f.restored.isEmpty())
         f.locations[123] = candidate.copy(rootUri = "root://other")
-        assertEquals(1, f.engine { true }.restore { f.restored += it }.restored)
+        assertEquals(1, f.engine { true }.restore { f.restored += it }.repaired)
         assertEquals("root://selected", f.restored.single().location.rootUri)
     }
 

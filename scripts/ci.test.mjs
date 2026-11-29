@@ -12,6 +12,14 @@ import { fileURLToPath } from 'node:url';
 const before = 'a'.repeat(40), after = 'b'.repeat(40);
 const source = (name, code = 102) => 'versionName = "' + name + '"\nversionCode = ' + code + '\n';
 const version = (name, code = 102) => parseAppVersion(source(name, code));
+test('新编号按四段两位计算，历史实际编号保持可比较', () => {
+    const computed = name => parseAppVersion(source(name, 'ehReaderVersionCode(requireNotNull(versionName))'));
+    assert.equal(version('1.9.0.2', 10825).code, 10825);
+    for (const [name, code] of [['1.9.0.3', 1090003], ['1.9.1', 1090100], ['99.99.99.99', 99999999]]) {
+        assert.equal(computed(name).code, code);
+    }
+    for (const name of ['100.1.0', '1.9.0.100', '0.0.0']) assert.throws(() => computed(name));
+});
 const push = () => ({ repository: { full_name: REPOSITORY }, ref: 'refs/heads/develop', before, after });
 function plan(event = push(), old = '1.8.15', current = '2.9.16', eventName = 'push', oldCode = 102, newCode = 103) {
     return planCI({ event, eventName, sha: after, repository: REPOSITORY,

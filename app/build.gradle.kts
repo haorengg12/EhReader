@@ -17,6 +17,15 @@ plugins {
     alias(libs.plugins.spotless)
 }
 
+// 三段正式版本的第四位补零，四段本地版本保留测试序号。
+fun ehReaderVersionCode(name: String): Int {
+    require(name.matches(Regex("""(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)(\.[1-9][0-9]?)?"""))) { "Invalid versionName: $name" }
+    val parts = name.split('.').map(String::toInt)
+    val code = parts[0] * 1000000 + parts[1] * 10000 + parts[2] * 100 + parts.getOrElse(3) { 0 }
+    require(code > 0) { "versionCode must be positive" }
+    return code
+}
+
 @Suppress("UnstableApiUsage")
 android {
     androidResources {
@@ -78,9 +87,8 @@ android {
 
     defaultConfig {
         applicationId = "com.haorengg12.ehreader"
-        // 新包名使用独立版本序列，后续每次发布必须严格递增。
-        versionCode = 10825
-        versionName = "1.9.0.2"
+        versionName = "1.9.0.3"
+        versionCode = ehReaderVersionCode(requireNotNull(versionName))
         buildConfigField("String", "VERSION_CODE", "\"${defaultConfig.versionCode}\"")
         buildConfigField("String", "COMMIT_SHA", "\"$commitSha\"")
         ndk {

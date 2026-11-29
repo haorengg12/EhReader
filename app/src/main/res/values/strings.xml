@@ -719,7 +719,7 @@
     <string name="settings_compatibility_restore_downloads">Import legacy galleries</string>
     <string name="settings_compatibility_restore_downloads_summary">Migrate local galleries from Green E or White E v1.8.14 (test)</string>
     <string name="settings_compatibility_unavailable">This feature is not available yet.</string>
-    <string name="settings_download_restore_report">Restored %1$d; skipped %2$d; failed %3$d.</string>
+    <string name="settings_download_restore_report">Added %1$d, repaired %2$d, skipped %3$d, failed %4$d.</string>
     <string name="settings_download_clean_redundancy_report">Removed %1$d; skipped %2$d; failed %3$d.</string>
     <string name="settings_download_maintenance_stopped">Pause downloads and wait for other file operations, then retry.</string>
     <string name="settings_download_clean_redundancy_failed">Download folder unavailable or cleanup failed.</string>

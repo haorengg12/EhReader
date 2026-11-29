@@ -114,8 +114,10 @@ object DownloadStorage {
     @Synchronized
     internal fun writeRecoveryInfo(directory: UniFile, info: SpiderInfo) = GalleryRecoveryFile.write(StorageFile(directory), info.encodeSpiderInfo())
 
-    fun readRecoveryInfo(directory: UniFile): SpiderInfo? = GalleryRecoveryFile.names.firstNotNullOfOrNull { name ->
-        directory.findFile(name)?.let(::readFromUniFile)
+    fun readRecoveryInfo(directory: UniFile): SpiderInfo? = readRecoveryFile(directory)?.second
+
+    internal fun readRecoveryFile(directory: UniFile): Pair<String, SpiderInfo>? = GalleryRecoveryFile.names.firstNotNullOfOrNull { name ->
+        directory.findFile(name)?.let(::readFromUniFile)?.let { name to it }
     }
 
     internal fun storageFile(file: UniFile): GalleryFile = StorageFile(file)

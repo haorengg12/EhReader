@@ -171,6 +171,8 @@ object EhDB {
 
     fun getDownloadLocation(gid: Long): DownloadDirname? = db.downloadDirnameDao().load(gid)
 
+    fun hasDownloadRecord(gid: Long): Boolean = db.downloadsDao().record(gid) != null
+
     @Synchronized
     fun putDownloadLocation(location: DownloadDirname) {
         check(location.gid !in deletingDownloads) { "Download is being deleted" }

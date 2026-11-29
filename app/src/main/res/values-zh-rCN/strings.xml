@@ -650,7 +650,7 @@
     <string name="settings_compatibility_restore_downloads">导入旧版本画廊</string>
     <string name="settings_compatibility_restore_downloads_summary">迁移绿E或白Ev1.8.14的本地画廊（测试）</string>
     <string name="settings_compatibility_unavailable">此功能暂未开放</string>
-    <string name="settings_download_restore_report">恢复 %1$d 项，跳过 %2$d 项，失败 %3$d 项。</string>
+    <string name="settings_download_restore_report">新增 %1$d 项，修复 %2$d 项，跳过 %3$d 项，失败 %4$d 项。</string>
     <string name="settings_download_clean_redundancy_report">清理 %1$d 项，跳过 %2$d 项，失败 %3$d 项。</string>
     <string name="settings_download_maintenance_stopped">请暂停下载并等待其他文件操作完成后重试。</string>
     <string name="settings_download_clean_redundancy_failed">下载目录不可用或清理失败。</string>
