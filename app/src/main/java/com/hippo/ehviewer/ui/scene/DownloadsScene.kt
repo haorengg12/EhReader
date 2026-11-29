@@ -675,7 +675,7 @@ class DownloadsScene :
             var gidList: LongList? = null
             var downloadInfoList: MutableList<DownloadInfo>? = null
             val collectGid = position == 2 || position == 3 || position == 4 // Start, Stop, Delete
-            val collectDownloadInfo = position == 1 || position == 4 || position == 5 // Pin, Delete, Move
+            val collectDownloadInfo = position == 1 || position == 5 // Pin, Move
             if (collectGid) {
                 gidList = LongList()
             }
@@ -732,11 +732,7 @@ class DownloadsScene :
                         getString(R.string.download_remove_dialog_check_text),
                         Settings.removeImageFiles,
                     )
-                    val helper = DeleteRangeDialogHelper(
-                        downloadInfoList!!,
-                        gidList,
-                        builder,
-                    )
+                    val helper = DeleteRangeDialogHelper(gidList, builder)
                     builder.setTitle(R.string.download_remove_dialog_title)
                         .setPositiveButton(android.R.string.ok, helper)
                         .show()
@@ -1038,7 +1034,6 @@ class DownloadsScene :
     }
 
     private inner class DeleteRangeDialogHelper(
-        private val mDownloadInfoList: List<DownloadInfo>,
         private val mGidList: LongList,
         private val mBuilder: CheckBoxDialogBuilder,
     ) : DialogInterface.OnClickListener {
@@ -1054,9 +1049,7 @@ class DownloadsScene :
 
             val checked = mBuilder.isChecked
             Settings.putRemoveImageFiles(checked)
-            DownloadManager.deleteRangeDownload(mGidList, checked) { message ->
-                context?.let { AlertDialog.Builder(it).setMessage(message).setPositiveButton(android.R.string.ok, null).show() }
-            }
+            DownloadManager.deleteRangeDownload(mGidList, checked)
         }
     }
 

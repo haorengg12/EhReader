@@ -1826,9 +1826,7 @@ class GalleryDetailScene :
             }
             val checked = mBuilder.isChecked
             Settings.putRemoveImageFiles(checked)
-            EhDownloadManager.deleteDownload(mGalleryInfo.gid, checked) { message ->
-                context?.let { AlertDialog.Builder(it).setMessage(message).setPositiveButton(android.R.string.ok, null).show() }
-            }
+            EhDownloadManager.deleteDownload(mGalleryInfo.gid, checked)
         }
     }
 

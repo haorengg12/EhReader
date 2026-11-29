@@ -472,12 +472,12 @@ object DownloadManager {
 
     private val deletionScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
 
-    fun deleteDownload(gid: Long, deleteFiles: Boolean = false, report: ((String) -> Unit)? = null) = deleteDownloads(listOf(gid), deleteFiles, report)
+    fun deleteDownload(gid: Long, deleteFiles: Boolean = false) = deleteDownloads(listOf(gid), deleteFiles)
 
-    fun deleteRangeDownload(gidList: LongList, deleteFiles: Boolean = false, report: ((String) -> Unit)? = null) = deleteDownloads((0 until gidList.size).map { gidList[it] }, deleteFiles, report)
+    fun deleteRangeDownload(gidList: LongList, deleteFiles: Boolean = false) = deleteDownloads((0 until gidList.size).map { gidList[it] }, deleteFiles)
 
     /** 所有入口共用逐 GID 删除；等待下载退出，在 IO 线程清理，事务成功后才更新展示索引。 */
-    private fun deleteDownloads(gids: List<Long>, deleteFiles: Boolean, report: ((String) -> Unit)?) = deletionScope.launch {
+    private fun deleteDownloads(gids: List<Long>, deleteFiles: Boolean) = deletionScope.launch {
         val results = mutableListOf<GalleryDeletionResult>()
         for (gid in gids.distinct()) {
             val reservation = GalleryOperations.reserve(gid)
@@ -536,7 +536,7 @@ object DownloadManager {
             }
             "\n${result.gid}: ${context.getString(reason)}"
         }
-        if (report != null) report(message) else android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        Log.i(TAG, message)
     }
 
     fun moveDownload(fromPosition: Int, toPosition: Int) {
