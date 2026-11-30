@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/3.json', import.meta.url))).database;
+const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/4.json', import.meta.url))).database;
+const schemaV2 = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/2.json', import.meta.url))).database;
 const previousSchema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/1.json', import.meta.url))).database;
 
 function database(definition = schema) {
@@ -58,7 +59,7 @@ test('Room schema: foreign keys reject orphan records, deletion retains other bu
   } finally { db.close(); }
 });
 
-test('Room schema: unknown metadata and legacy path stay null; failed transaction leaves no partial business state', () => {
+test('Room schema: unknown metadata stays null; failed transaction leaves no partial business state', () => {
   const db = database();
   try {
     insert(db, 'GALLERY_METADATA', { GID: 12, METADATA_STATE: 'partial' });
@@ -66,7 +67,6 @@ test('Room schema: unknown metadata and legacy path stay null; failed transactio
     for (const field of ['TOKEN', 'RATING', 'PAGES', 'SOURCE', 'DETAIL_URL', 'FAVORITE_COUNT']) {
       assert.equal(db.prepare(`SELECT ${field} AS value FROM GALLERY_METADATA WHERE GID = 12`).get().value, null);
     }
-    assert.equal(db.prepare('SELECT LEGACY_DOWNLOAD_PATH FROM DOWNLOADS WHERE GID = 12').get().LEGACY_DOWNLOAD_PATH, null);
     const progress = db.prepare('SELECT FINISHED_PAGES, ATTEMPTED_PAGES, TOTAL_PAGES FROM DOWNLOADS WHERE GID = 12').get();
     assert.deepEqual({ ...progress }, { FINISHED_PAGES: 0, ATTEMPTED_PAGES: 0, TOTAL_PAGES: 0 });
     db.exec('BEGIN');
@@ -83,25 +83,6 @@ test('Room schema: unknown metadata and legacy path stay null; failed transactio
 });
 
 
-test('DOWNLOADS legacy import marker defaults to false and cannot be null', () => {
-  const db = database();
-  try {
-    insert(db, 'GALLERY_METADATA', { GID: 12, METADATA_STATE: 'partial' });
-    insert(db, 'DOWNLOADS', { GID: 12 });
-    const column = db.prepare('PRAGMA table_info(DOWNLOADS)').all().find((item) => item.name === 'IMPORTED_FROM_LEGACY');
-    assert.equal(column.notnull, 1);
-    assert.equal(column.dflt_value, '0');
-    assert.equal(db.prepare('SELECT IMPORTED_FROM_LEGACY FROM DOWNLOADS WHERE GID = 12').get().IMPORTED_FROM_LEGACY, 0);
-    assert.throws(() => db.exec('UPDATE DOWNLOADS SET IMPORTED_FROM_LEGACY = NULL WHERE GID = 12'), /NOT NULL/);
-    db.exec('UPDATE DOWNLOADS SET IMPORTED_FROM_LEGACY = 1 WHERE GID = 12');
-    db.exec('UPDATE DOWNLOADS SET STATE = 3, FINISHED_PAGES = 20 WHERE GID = 12');
-    assert.equal(db.prepare('SELECT IMPORTED_FROM_LEGACY FROM DOWNLOADS WHERE GID = 12').get().IMPORTED_FROM_LEGACY, 1);
-    insert(db, 'GALLERY_METADATA', { GID: 13, METADATA_STATE: 'partial' });
-    insert(db, 'DOWNLOADS', { GID: 13 });
-    assert.equal(db.prepare('SELECT IMPORTED_FROM_LEGACY FROM DOWNLOADS WHERE GID = 13').get().IMPORTED_FROM_LEGACY, 0);
-  } finally { db.close(); }
-});
-
 test('schema 1 to 2 adds a false marker without changing existing downloads or relationships', () => {
   const db = database(previousSchema);
   try {
@@ -112,7 +93,7 @@ test('schema 1 to 2 adds a false marker without changing existing downloads or r
       field.columnName === 'GID' ? 12 : field.columnName === 'LEGACY_DOWNLOAD_PATH' ? 'old/path' : field.notNull ? 7 : null]));
     db.prepare('INSERT INTO DOWNLOADS (' + Object.keys(row).join(',') + ') VALUES (' + Object.keys(row).map(() => '?').join(',') + ')').run(...Object.values(row));
     insert(db, 'HISTORY', { GID: 12, TIME: 123 });
-    const flag = schema.entities.find((item) => item.tableName === 'DOWNLOADS').fields.find((item) => item.columnName === 'IMPORTED_FROM_LEGACY');
+    const flag = schemaV2.entities.find((item) => item.tableName === 'DOWNLOADS').fields.find((item) => item.columnName === 'IMPORTED_FROM_LEGACY');
     const expectedSql = 'ALTER TABLE DOWNLOADS ADD COLUMN IMPORTED_FROM_LEGACY ' + flag.affinity + ' NOT NULL DEFAULT ' + flag.defaultValue;
     const generatedSource = process.env.EHREADER_MIGRATION_1_2_SOURCE;
     const actualSql = generatedSource ? readFileSync(generatedSource, 'utf8').match(/execSQL\("([^"\n]+)"\)/)?.[1] : expectedSql;
@@ -128,20 +109,6 @@ test('schema 1 to 2 adds a false marker without changing existing downloads or r
     assert.throws(() => db.exec('ALTER TABLE DOWNLOADS ADD COLUMN IMPORTED_FROM_LEGACY INTEGER NOT NULL DEFAULT 0'), /duplicate column/);
     assert.equal(db.prepare('SELECT IMPORTED_FROM_LEGACY FROM DOWNLOADS WHERE GID = 12').get().IMPORTED_FROM_LEGACY, 1);
   } finally { db.close(); }
-});
-
-test('copying full download rows for new-format backup retains an explicitly imported marker', () => {
-  const source = database();
-  const target = database();
-  try {
-    insert(source, 'GALLERY_METADATA', { GID: 12, METADATA_STATE: 'complete' });
-    insert(source, 'DOWNLOADS', { GID: 12, IMPORTED_FROM_LEGACY: 1, LEGACY_DOWNLOAD_PATH: 'old/12' });
-    insert(target, 'GALLERY_METADATA', { GID: 12, METADATA_STATE: 'complete' });
-    const row = source.prepare('SELECT * FROM DOWNLOADS WHERE GID = 12').get();
-    insert(target, 'DOWNLOADS', row);
-    assert.equal(target.prepare('SELECT IMPORTED_FROM_LEGACY FROM DOWNLOADS WHERE GID = 12').get().IMPORTED_FROM_LEGACY, 1);
-    assert.equal(target.prepare('SELECT LEGACY_DOWNLOAD_PATH FROM DOWNLOADS WHERE GID = 12').get().LEGACY_DOWNLOAD_PATH, 'old/12');
-  } finally { source.close(); target.close(); }
 });
 
 // Run the production deletion statements against SQLite and the exported Room schema.
@@ -220,7 +187,7 @@ test('F15 latest metadata references are checked inside the transaction; locatio
 
 function withTagContract() {
   const db = database();
-  // F14 uses the actual exported schema v3, including cascade and unique indices.
+  // F14 uses the exported schema, including cascade and unique indices.
   for (const gid of [12, 13]) {
     insert(db, 'GALLERY_METADATA', { GID: gid });
     insert(db, 'DOWNLOADS', { GID: gid });

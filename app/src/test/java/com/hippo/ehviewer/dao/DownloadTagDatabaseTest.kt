@@ -21,7 +21,7 @@ import org.junit.Test
 
 /** JDBC 只提供 SQLite 引擎与 Android 接口适配；迁移、解析、同步及查询执行生产代码。 */
 class DownloadTagDatabaseTest {
-    private class Fixture(version: Int = 3) : AutoCloseable {
+    private class Fixture(version: Int = 4) : AutoCloseable {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         val sql: SupportSQLiteDatabase = proxy { name, args ->
             when (name) {
@@ -125,6 +125,43 @@ class DownloadTagDatabaseTest {
         }
 
         override fun close() = connection.close()
+    }
+
+    @Test
+    fun removingLegacyColumnsPreservesDownloadsTagsAndLocations(): Unit = Fixture(3).use { f ->
+        f.gallery(1, """["artist:shared"]""", state = 3)
+        f.gallery(2, """["artist:shared"]""")
+        f.transaction { DownloadTagIndex.rebuild(f.sql) }
+        f.execute("UPDATE DOWNLOADS SET LABEL='my group', TIME=123, REMAINING_PAGES=2, FINISHED_PAGES=8, ATTEMPTED_PAGES=9, TOTAL_PAGES=10, IMPORTED_FROM_LEGACY=1, LEGACY_DOWNLOAD_PATH='old/one' WHERE GID=1")
+        f.execute("INSERT INTO DOWNLOAD_LOCATIONS (GID, ROOT_URI, DIRNAME, FORMAT, PHASE, EXPECTED_PAGES) VALUES (1, 'root', 'manga/1', 'cbz', 'complete', 10)")
+        val tags = f.rows("SELECT * FROM DOWNLOAD_TAG ORDER BY GID")
+        val stats = f.rows("SELECT * FROM DOWNLOAD_TAG_STAT")
+        val downloads = f.rows("SELECT GID, STATE, REMAINING_PAGES, TIME, LABEL, FINISHED_PAGES, ATTEMPTED_PAGES, TOTAL_PAGES FROM DOWNLOADS ORDER BY GID")
+        val locations = f.rows("SELECT * FROM DOWNLOAD_LOCATIONS")
+
+        assertThrows(IllegalStateException::class.java) {
+            f.transaction {
+                MIGRATION_3_4.migrate(f.sql)
+                error("Simulate interruption before commit")
+            }
+        }
+        assertEquals(listOf(listOf(1, "old/one")), f.rows("SELECT IMPORTED_FROM_LEGACY, LEGACY_DOWNLOAD_PATH FROM DOWNLOADS WHERE GID=1"))
+        assertEquals(tags, f.rows("SELECT * FROM DOWNLOAD_TAG ORDER BY GID"))
+        f.transaction { MIGRATION_3_4.migrate(f.sql) }
+        assertEquals(downloads, f.rows("SELECT * FROM DOWNLOADS ORDER BY GID"))
+        assertEquals(locations, f.rows("SELECT * FROM DOWNLOAD_LOCATIONS"))
+        assertEquals(tags, f.rows("SELECT * FROM DOWNLOAD_TAG ORDER BY GID"))
+        assertEquals(stats, f.rows("SELECT * FROM DOWNLOAD_TAG_STAT"))
+        assertTrue(f.rows("PRAGMA foreign_key_check").isEmpty())
+        Fixture().use { fresh ->
+            for (table in listOf("DOWNLOADS", "DOWNLOAD_TAG")) {
+                for (pragma in listOf("table_info", "foreign_key_list", "index_list")) {
+                    assertEquals(fresh.rows("PRAGMA $pragma($table)"), f.rows("PRAGMA $pragma($table)"))
+                }
+            }
+        }
+        f.execute("DELETE FROM DOWNLOADS WHERE GID=1")
+        assertEquals(listOf(listOf(2)), f.rows("SELECT GID FROM DOWNLOAD_TAG"))
     }
 
     @Test

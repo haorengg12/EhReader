@@ -538,3 +538,9 @@
 - **内容** 移除 1.9.0 新增的详情页、下载列表删除结果框和其他入口的结果 Toast。单项及批量结果写入日志，沿用 1.8.14 删除前的确认和图片文件选项。
 - **文件** `DownloadsScene.kt`、`GalleryDetailScene.kt`、`DownloadManager.kt`，工作区 F15 需求同步更新。
 - **结果** 已对照两个版本核对入口。[本地 Debug 构建](../../../temp/2026-11-29-delete-dialog/20261129-183809-docker-Debug/build.log)、Spotless、88 项 Android 单元测试和 71 项 Node 测试通过，lintDebug 为 0 项错误、223 项警告。未做真机交互测试。
+
+## 2026-11-30 移除下载表的旧库来源字段
+
+- **内容** 升级主库到 Room v4，主库和 EhReader 备份共用迁移链。F11 按业务表补缺、F18 核对旧文件身份的约定已同步到需求和数据库文档。
+- **文件** `EhDB.kt`、`dao/EhDatabase.kt`、`dao/GalleryRecords.kt`、[v4 schema](../../app/schemas/com.hippo.ehviewer.dao.EhDatabase/4.json)、`DownloadTagDatabaseTest.kt`、`scripts/gallery-database.test.mjs`、[数据库结构一览](../../../EhReader数据库表结构与关系一览.md)及[统一需求](../../../需求分析记录整理.md#f11旧版本数据导入)。
+- **结果** [本地验证](../../../temp/2026-11-30-f11-schema/20261130-204940-docker-Debug/build.log)通过 Spotless、89 项 JVM 测试、69 项 Node 测试及 ARM64 Debug 构建。迁移回归覆盖已有下载、位置、标签、外键及回滚后重试。lint 为 0 项错误、223 项警告。已逐表核对文档、schema 和本次文档链接；未做真机升级测试。

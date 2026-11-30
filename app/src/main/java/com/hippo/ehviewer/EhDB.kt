@@ -19,7 +19,6 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.paging.PagingSource
-import androidx.room.Room.databaseBuilder
 import com.hippo.ehviewer.EhApplication.Companion.ehDatabase
 import com.hippo.ehviewer.client.data.GalleryInfo
 import com.hippo.ehviewer.dao.BasicDao
@@ -38,6 +37,7 @@ import com.hippo.ehviewer.dao.LocalFavoriteInfo
 import com.hippo.ehviewer.dao.LocalFavoriteRecord
 import com.hippo.ehviewer.dao.QuickSearch
 import com.hippo.ehviewer.dao.ReadingState
+import com.hippo.ehviewer.dao.mainDatabaseBuilder
 import com.hippo.ehviewer.download.DownloadManager
 import com.hippo.unifile.UniFile
 import com.hippo.util.sendTo
@@ -114,10 +114,9 @@ object EhDB {
             putGalleryMetadata(info)
             val dao = db.downloadsDao()
             val previous = dao.record(info.gid)
-            val record = previous ?: DownloadRecord(info.gid)
-            // 普通下载状态更新保留导入来源及旧路径；新记录使用实体默认标记 false。
             dao.put(
-                record.copy(
+                DownloadRecord(
+                    gid = info.gid,
                     state = info.state,
                     remainingPages = info.legacy,
                     time = info.time,
@@ -200,7 +199,7 @@ object EhDB {
         }
     }
 
-    /** 恢复下载仅重建当前画廊的业务关系；原有导入标记、分组、旧路径及阅读进度保留。 */
+    /** 恢复下载仅重建当前画廊的业务关系，保留原有分组、下载时间及阅读进度。 */
     @Synchronized
     fun restoreDownload(info: GalleryInfo, location: DownloadDirname, finished: Int, spiderInfo: ByteArray, startPage: Int) {
         check(info.gid !in deletingDownloads) { "Download is being deleted" }
@@ -515,7 +514,7 @@ object EhDB {
         val name = "ehreader.export.db"
         return runCatching {
             context.deleteDatabase(name)
-            databaseBuilder(context, EhDatabase::class.java, name).setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE).build().use { target ->
+            mainDatabaseBuilder(context, name).setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE).build().use { target ->
                 db.runInTransaction {
                     target.runInTransaction {
                         db.galleryMetadataDao().list().forEach { target.galleryMetadataDao().put(it) }
@@ -537,7 +536,7 @@ object EhDB {
         }.onFailure { Log.e(TAG, "Backup failed", it) }.getOrDefault(false).also { context.deleteDatabase(name) }
     }
 
-    /** 先验证新版备份所有表，再整体事务合并；本应用 schema 1/2 可迁移，旧版 eh.db 不自动转换，失败全部回滚。 */
+    /** 将 EhReader 备份副本升级到当前结构，再按业务表补入缺失记录，合并失败时整体回滚。 */
     @Synchronized
     fun importDB(context: Context, uri: Uri): String? {
         val name = "ehreader.restore.db"
@@ -545,8 +544,7 @@ object EhDB {
         return runCatching {
             check(!DownloadManager.hasActiveDownloads()) { "Pause downloads before restoring" }
             check(deletingDownloads.isEmpty()) { "Wait for download deletion before restoring" }
-            databaseBuilder(context, EhDatabase::class.java, name)
-                .addMigrations(DownloadTagIndex.MIGRATION_2_3)
+            mainDatabaseBuilder(context, name)
                 .createFromInputStream { context.contentResolver.openInputStream(uri) }.build().use { source ->
                     val metadata = source.galleryMetadataDao().list()
                     val downloads = source.downloadsDao().records()

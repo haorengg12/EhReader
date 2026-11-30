@@ -30,12 +30,9 @@ data class DownloadRecord(
     @ColumnInfo(name = "REMAINING_PAGES") val remainingPages: Int = 0,
     @ColumnInfo(name = "TIME") val time: Long = 0,
     @ColumnInfo(name = "LABEL") val label: String? = null,
-    @ColumnInfo(name = "LEGACY_DOWNLOAD_PATH") val legacyDownloadPath: String? = null,
     @ColumnInfo(name = "FINISHED_PAGES") val finishedPages: Int = 0,
     @ColumnInfo(name = "ATTEMPTED_PAGES") val attemptedPages: Int = 0,
     @ColumnInfo(name = "TOTAL_PAGES") val totalPages: Int = 0,
-    /** 是否来自旧版数据库导入，供后续旧文件路径迁移业务使用；新下载沿用 false。 */
-    @ColumnInfo(name = "IMPORTED_FROM_LEGACY", defaultValue = "0") val importedFromLegacy: Boolean = false,
 )
 
 @Entity(tableName = "HISTORY", indices = [Index("TIME")], foreignKeys = [ForeignKey(entity = GalleryMetadata::class, parentColumns = ["GID"], childColumns = ["GID"], onDelete = ForeignKey.RESTRICT)])
