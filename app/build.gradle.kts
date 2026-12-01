@@ -87,7 +87,7 @@ android {
 
     defaultConfig {
         applicationId = "com.haorengg12.ehreader"
-        versionName = "1.9.0.3"
+        versionName = "1.9.0.4"
         versionCode = ehReaderVersionCode(requireNotNull(versionName))
         buildConfigField("String", "VERSION_CODE", "\"${defaultConfig.versionCode}\"")
         buildConfigField("String", "COMMIT_SHA", "\"$commitSha\"")

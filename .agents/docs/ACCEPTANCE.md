@@ -550,3 +550,9 @@
 - **内容** 主库及旧备份副本升至 Room v5 时直接删去书签表和数据。清理书签实体、DAO、备份读写和下载删除时的引用检查。
 - **文件** `EhDB.kt`、`dao/{EhDatabase,GalleryRecords,DownloadDeletionSql,BookmarkInfo,BookmarksDao}.kt`、[v5 schema](../../app/schemas/com.hippo.ehviewer.dao.EhDatabase/5.json)、`DownloadTagDatabaseTest.kt`、`scripts/gallery-database.test.mjs`、[数据库结构一览](../../../EhReader数据库表结构与关系一览.md)及[统一需求](../../../需求分析记录整理.md)。
 - **结果** [ARM64 Debug 验证](../../../temp/2026-12-01-f16/20261201-214616-docker-Debug/build.log)完成，Spotless、90 项 JVM 测试、69 项 Node 测试通过，lint 为 0 项错误、223 项警告。SQLite 迁移覆盖回滚重试、独立阅读进度保留，旧备份副本验证保留原文件、历史和收藏。真机升级和界面还原待验。
+
+## 2026-12-01 交付 1.9.0.4 ARM64 Debug 测试包
+
+- **内容** 交付含 F16 书签删表迁移的本地测试包，安装编号 1090004。
+- **文件** `app/build.gradle.kts`、本记录及[测试包与校验材料](../../../release/2026年12月01日-22时00分02秒-1.9.0.4/)。
+- **结果** Spotless、90 项 JVM 测试、69 项 Node 测试和 ARM64 Debug 构建通过。lint 为 0 项错误、223 项警告。APK 的版本、架构、签名、对齐与交付散列已核对，调试签名和 1.9.0.3 相同。真机安装与升级待验。
