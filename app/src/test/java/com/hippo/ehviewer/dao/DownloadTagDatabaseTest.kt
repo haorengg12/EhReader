@@ -21,7 +21,7 @@ import org.junit.Test
 
 /** JDBC 只提供 SQLite 引擎与 Android 接口适配；迁移、解析、同步及查询执行生产代码。 */
 class DownloadTagDatabaseTest {
-    private class Fixture(version: Int = 4) : AutoCloseable {
+    private class Fixture(version: Int = 5) : AutoCloseable {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         val sql: SupportSQLiteDatabase = proxy { name, args ->
             when (name) {
@@ -125,6 +125,27 @@ class DownloadTagDatabaseTest {
         }
 
         override fun close() = connection.close()
+    }
+
+    @Test
+    fun droppingBookmarksPreservesIndependentReadingState(): Unit = Fixture(4).use { f ->
+        f.gallery(1, null)
+        f.gallery(2, null, download = false)
+        f.execute("INSERT INTO BOOKMARKS (GID, PAGE, TIME) VALUES (1, 12, 100), (2, 8, 200)")
+        f.execute("INSERT INTO READING_STATE (GID, PAGE, SPIDER_INFO) VALUES (1, 30, X'0102')")
+        assertThrows(IllegalStateException::class.java) {
+            f.transaction {
+                MIGRATION_4_5.migrate(f.sql)
+                error("Simulate interruption before commit")
+            }
+        }
+        assertEquals(listOf(listOf(1, 12, 100), listOf(2, 8, 200)), f.rows("SELECT GID, PAGE, TIME FROM BOOKMARKS ORDER BY GID"))
+        f.transaction { MIGRATION_4_5.migrate(f.sql) }
+        assertTrue(f.rows("SELECT name FROM sqlite_master WHERE name='BOOKMARKS'").isEmpty())
+        assertEquals(listOf(listOf(1, 30, "0102")), f.rows("SELECT GID, PAGE, hex(SPIDER_INFO) FROM READING_STATE"))
+        assertEquals(listOf(listOf(1), listOf(2)), f.rows("SELECT GID FROM GALLERY_METADATA ORDER BY GID"))
+        assertEquals(listOf(listOf(1)), f.rows("SELECT GID FROM DOWNLOADS"))
+        assertTrue(f.rows("PRAGMA foreign_key_check").isEmpty())
     }
 
     @Test

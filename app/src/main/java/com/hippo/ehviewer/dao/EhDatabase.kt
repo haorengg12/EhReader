@@ -26,14 +26,13 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [GalleryMetadata::class, ReadingState::class, BookmarkRecord::class, DownloadRecord::class, DownloadTag::class, DownloadTagStat::class, DownloadLabel::class, DownloadDirname::class, Filter::class, HistoryRecord::class, LocalFavoriteRecord::class, QuickSearch::class],
-    version = 4,
+    entities = [GalleryMetadata::class, ReadingState::class, DownloadRecord::class, DownloadTag::class, DownloadTagStat::class, DownloadLabel::class, DownloadDirname::class, Filter::class, HistoryRecord::class, LocalFavoriteRecord::class, QuickSearch::class],
+    version = 5,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
     exportSchema = true,
 )
 abstract class EhDatabase : RoomDatabase() {
     abstract fun galleryMetadataDao(): GalleryMetadataDao
-    abstract fun bookmarksBao(): BookmarksDao
     abstract fun downloadDirnameDao(): DownloadDirnameDao
     abstract fun downloadLabelDao(): DownloadLabelDao
     abstract fun downloadsDao(): DownloadsDao
@@ -66,7 +65,14 @@ internal val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-internal fun mainDatabaseBuilder(context: Context, name: String) = Room.databaseBuilder(context, EhDatabase::class.java, name).addMigrations(DownloadTagIndex.MIGRATION_2_3, MIGRATION_3_4)
+/** 主库升级和备份副本升级均直接丢弃旧书签。阅读进度独立存于 READING_STATE。 */
+internal val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE BOOKMARKS")
+    }
+}
+
+internal fun mainDatabaseBuilder(context: Context, name: String) = Room.databaseBuilder(context, EhDatabase::class.java, name).addMigrations(DownloadTagIndex.MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
 fun buildMainDB(context: Context): EhDatabase {
     // 独立新库不打开、不迁移、不改写 eh.db 及其 WAL；旧版本来源留待手动导入。

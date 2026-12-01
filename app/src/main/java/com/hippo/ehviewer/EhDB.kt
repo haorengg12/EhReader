@@ -521,7 +521,6 @@ object EhDB {
                         db.downloadsDao().records().forEach { target.downloadsDao().put(it) }
                         db.historyDao().records().forEach { target.historyDao().put(it) }
                         db.localFavoritesDao().records().forEach { target.localFavoritesDao().put(it) }
-                        db.bookmarksBao().records().forEach { target.bookmarksBao().put(it) }
                         db.galleryMetadataDao().readingStates().forEach { target.galleryMetadataDao().putReadingState(it) }
                         copyDao(db.downloadLabelDao(), target.downloadLabelDao())
                         copyDao(db.downloadDirnameDao(), target.downloadDirnameDao())
@@ -550,7 +549,6 @@ object EhDB {
                     val downloads = source.downloadsDao().records()
                     val history = source.historyDao().records()
                     val favorites = source.localFavoritesDao().records()
-                    val bookmarks = source.bookmarksBao().records()
                     val reading = source.galleryMetadataDao().readingStates()
                     val locations = source.downloadDirnameDao().list()
                     val labels = source.downloadLabelDao().list()
@@ -561,7 +559,6 @@ object EhDB {
                         downloads.forEach { if (db.downloadsDao().load(it.gid) == null) db.downloadsDao().put(it.copy(state = DownloadInfo.STATE_NONE)) }
                         history.forEach { if (db.historyDao().load(it.gid) == null) db.historyDao().put(it) }
                         favorites.forEach { if (!db.localFavoritesDao().contains(it.gid)) db.localFavoritesDao().put(it) }
-                        bookmarks.forEach { if (db.bookmarksBao().load(it.gid) == null) db.bookmarksBao().put(it) }
                         reading.forEach { if (getReadingState(it.gid) == null) db.galleryMetadataDao().putReadingState(it) }
                         locations.forEach { if (getDownloadLocation(it.gid) == null) putDownloadLocation(it.copy(rootUri = null)) }
                         labels.forEach { label -> if (db.downloadLabelDao().list().none { it.label == label.label }) addDownloadLabel(label) }

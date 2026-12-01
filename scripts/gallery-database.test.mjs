@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/4.json', import.meta.url))).database;
+const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/5.json', import.meta.url))).database;
 const schemaV2 = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/2.json', import.meta.url))).database;
 const previousSchema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/1.json', import.meta.url))).database;
 
@@ -24,17 +24,17 @@ function insert(db, table, values) {
   db.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row));
 }
 
-test('Room schema: one metadata record serves downloads, history, favorites and bookmarks', () => {
+test('Room schema: one metadata record serves downloads, history, favorites and reading state', () => {
   const db = database();
   try {
     insert(db, 'GALLERY_METADATA', { GID: 12, TITLE: 'before', METADATA_STATE: 'partial' });
-    for (const table of ['DOWNLOADS', 'HISTORY', 'LOCAL_FAVORITES', 'BOOKMARKS']) {
+    for (const table of ['DOWNLOADS', 'HISTORY', 'LOCAL_FAVORITES', 'READING_STATE']) {
       insert(db, table, { GID: 12 });
       const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
       for (const name of ['TITLE', 'TITLE_JPN', 'TOKEN', 'THUMB', 'CATEGORY', 'RATING', 'SIMPLE_LANGUAGE']) assert.ok(!columns.includes(name));
     }
     db.prepare('UPDATE GALLERY_METADATA SET TITLE = ? WHERE GID = 12').run('after');
-    for (const table of ['DOWNLOADS', 'HISTORY', 'LOCAL_FAVORITES', 'BOOKMARKS']) {
+    for (const table of ['DOWNLOADS', 'HISTORY', 'LOCAL_FAVORITES', 'READING_STATE']) {
       assert.equal(db.prepare(`SELECT m.TITLE FROM ${table} b JOIN GALLERY_METADATA m USING (GID)`).get().TITLE, 'after');
     }
     assert.equal(db.prepare('SELECT COUNT(*) AS total FROM GALLERY_METADATA').get().total, 1);
@@ -44,7 +44,7 @@ test('Room schema: one metadata record serves downloads, history, favorites and 
 test('Room schema: foreign keys reject orphan records, deletion retains other business relations', () => {
   const db = database();
   try {
-    for (const table of ['DOWNLOADS', 'HISTORY', 'LOCAL_FAVORITES', 'BOOKMARKS', 'READING_STATE', 'DOWNLOAD_LOCATIONS']) {
+    for (const table of ['DOWNLOADS', 'HISTORY', 'LOCAL_FAVORITES', 'READING_STATE', 'DOWNLOAD_LOCATIONS']) {
       assert.throws(() => insert(db, table, { GID: 99 }), /FOREIGN KEY/);
     }
     insert(db, 'GALLERY_METADATA', { GID: 12, METADATA_STATE: 'partial' });
@@ -133,7 +133,7 @@ function deleteDownload(db, gid) {
 }
 
 test('F15 production SQL preserves complete metadata and every independent business reference', () => {
-  for (const ref of ['HISTORY', 'LOCAL_FAVORITES', 'READING_STATE', 'BOOKMARKS']) {
+  for (const ref of ['HISTORY', 'LOCAL_FAVORITES', 'READING_STATE']) {
     const db = database();
     try {
       insert(db, 'GALLERY_METADATA', { GID: 12, TITLE: 'full title', TAGS: '["original tags"]', METADATA_STATE: 'complete' });

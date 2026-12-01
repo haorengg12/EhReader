@@ -47,13 +47,6 @@ data class LocalFavoriteRecord(
     @ColumnInfo(name = "TIME") val time: Long = 0,
 )
 
-@Entity(tableName = "BOOKMARKS", foreignKeys = [ForeignKey(entity = GalleryMetadata::class, parentColumns = ["GID"], childColumns = ["GID"], onDelete = ForeignKey.RESTRICT)])
-data class BookmarkRecord(
-    @PrimaryKey @ColumnInfo(name = "GID") val gid: Long,
-    @ColumnInfo(name = "PAGE") val page: Int = 0,
-    @ColumnInfo(name = "TIME") val time: Long = 0,
-)
-
 @Entity(tableName = "READING_STATE", foreignKeys = [ForeignKey(entity = GalleryMetadata::class, parentColumns = ["GID"], childColumns = ["GID"], onDelete = ForeignKey.RESTRICT)])
 data class ReadingState(
     @PrimaryKey @ColumnInfo(name = "GID") val gid: Long,

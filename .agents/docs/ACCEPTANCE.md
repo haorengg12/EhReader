@@ -544,3 +544,9 @@
 - **内容** 升级主库到 Room v4，主库和 EhReader 备份共用迁移链。F11 按业务表补缺、F18 核对旧文件身份的约定已同步到需求和数据库文档。
 - **文件** `EhDB.kt`、`dao/EhDatabase.kt`、`dao/GalleryRecords.kt`、[v4 schema](../../app/schemas/com.hippo.ehviewer.dao.EhDatabase/4.json)、`DownloadTagDatabaseTest.kt`、`scripts/gallery-database.test.mjs`、[数据库结构一览](../../../EhReader数据库表结构与关系一览.md)及[统一需求](../../../需求分析记录整理.md#f11旧版本数据导入)。
 - **结果** [本地验证](../../../temp/2026-11-30-f11-schema/20261130-204940-docker-Debug/build.log)通过 Spotless、89 项 JVM 测试、69 项 Node 测试及 ARM64 Debug 构建。迁移回归覆盖已有下载、位置、标签、外键及回滚后重试。lint 为 0 项错误、223 项警告。已逐表核对文档、schema 和本次文档链接；未做真机升级测试。
+
+## 2026-12-01 F16 正式移除书签
+
+- **内容** 主库及旧备份副本升至 Room v5 时直接删去书签表和数据。清理书签实体、DAO、备份读写和下载删除时的引用检查。
+- **文件** `EhDB.kt`、`dao/{EhDatabase,GalleryRecords,DownloadDeletionSql,BookmarkInfo,BookmarksDao}.kt`、[v5 schema](../../app/schemas/com.hippo.ehviewer.dao.EhDatabase/5.json)、`DownloadTagDatabaseTest.kt`、`scripts/gallery-database.test.mjs`、[数据库结构一览](../../../EhReader数据库表结构与关系一览.md)及[统一需求](../../../需求分析记录整理.md)。
+- **结果** [ARM64 Debug 验证](../../../temp/2026-12-01-f16/20261201-214616-docker-Debug/build.log)完成，Spotless、90 项 JVM 测试、69 项 Node 测试通过，lint 为 0 项错误、223 项警告。SQLite 迁移覆盖回滚重试、独立阅读进度保留，旧备份副本验证保留原文件、历史和收藏。真机升级和界面还原待验。
