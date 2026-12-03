@@ -19,6 +19,7 @@ package com.hippo.ehviewer.dao
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 
 @Dao
@@ -30,13 +31,28 @@ interface LocalFavoritesDao {
     fun load(gid: Long): LocalFavoriteInfo?
 
     @Upsert
-    fun put(record: LocalFavoriteRecord)
+    fun upsertRecord(record: LocalFavoriteRecord)
+
+    @Transaction
+    fun put(record: LocalFavoriteRecord) {
+        upsertRecord(record)
+        setLocalFavorited(record.gid, true)
+    }
 
     @Query("SELECT * FROM LOCAL_FAVORITES")
     fun records(): List<LocalFavoriteRecord>
 
     @Query("DELETE FROM LOCAL_FAVORITES WHERE GID = :gid")
-    fun deleteByKey(gid: Long)
+    fun deleteRecord(gid: Long)
+
+    @Query("UPDATE GALLERY_METADATA SET LOCAL_FAVORITED = :favorited WHERE GID = :gid")
+    fun setLocalFavorited(gid: Long, favorited: Boolean)
+
+    @Transaction
+    fun deleteByKey(gid: Long) {
+        deleteRecord(gid)
+        setLocalFavorited(gid, false)
+    }
 
     @Query("SELECT " + GALLERY_COLUMNS + ", b.TIME FROM LOCAL_FAVORITES b JOIN GALLERY_METADATA m ON m.GID = b.GID WHERE m.TITLE LIKE :title OR m.TITLE_JPN LIKE :title ORDER BY b.TIME DESC")
     fun list(title: String): List<LocalFavoriteInfo>

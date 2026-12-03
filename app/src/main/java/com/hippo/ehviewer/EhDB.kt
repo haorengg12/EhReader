@@ -433,15 +433,22 @@ object EhDB {
     }
 
     @Synchronized
-    fun updateHistoryFavSlot(gid: Long, slot: Int) {
-        val metadata = getGalleryMetadata(gid) ?: return
-        val account = com.hippo.ehviewer.client.EhCookieStore.getCookieValue(
-            com.hippo.ehviewer.client.EhUrl.HOST_E.toHttpUrl(),
-            com.hippo.ehviewer.client.EhCookieStore.KEY_IPB_MEMBER_ID,
-        )
-        val snapshot = if (account == metadata.accountId) org.json.JSONObject(metadata.accountSnapshot ?: "{}") else org.json.JSONObject()
-        snapshot.put("favoriteSlot", slot).put("favorited", slot >= 0)
-        db.galleryMetadataDao().put(metadata.copy(accountId = account, accountSnapshot = snapshot.toString()))
+    fun updateOnlineFavorite(gid: Long, slot: Int, name: String?) {
+        val account = currentAccount()
+        db.runInTransaction {
+            val dao = db.galleryMetadataDao()
+            val metadata = dao.load(gid) ?: GalleryMetadata(gid)
+            val onlineSlot = slot.takeIf { it in 0..9 }
+            dao.put(
+                metadata.copy(
+                    onlineFavorited = onlineSlot != null,
+                    favoriteSlot = onlineSlot,
+                    favoriteName = name.takeIf { onlineSlot != null },
+                    accountId = account,
+                    accountSnapshot = metadata.accountSnapshot.takeIf { metadata.accountId == account },
+                ),
+            )
+        }
     }
 
     @Synchronized

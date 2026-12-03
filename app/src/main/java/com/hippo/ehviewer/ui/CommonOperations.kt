@@ -150,7 +150,6 @@ object CommonOperations {
     ) {
         EhDB.removeLocalFavorites(galleryInfo.gid)
         if (isLocal) {
-            EhDB.updateHistoryFavSlot(galleryInfo.gid, -2)
             listener.onSuccess(Unit)
         } else {
             val request = EhRequest()
@@ -275,7 +274,7 @@ object CommonOperations {
         private val slot: Int,
     ) : EhClient.Callback<Unit> {
         override fun onSuccess(result: Unit) {
-            EhDB.updateHistoryFavSlot(info.gid, slot)
+            if (slot != -1) EhDB.updateOnlineFavorite(info.gid, slot, newFavoriteName)
             info.favoriteName = newFavoriteName
             info.favoriteSlot = slot
             delegate.onSuccess(result)

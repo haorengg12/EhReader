@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/5.json', import.meta.url))).database;
+const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/6.json', import.meta.url))).database;
 const schemaV2 = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/2.json', import.meta.url))).database;
 const previousSchema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/1.json', import.meta.url))).database;
 
@@ -17,8 +17,8 @@ function database(definition = schema) {
   return db;
 }
 
-function insert(db, table, values) {
-  const entity = schema.entities.find((item) => item.tableName === table);
+function insert(db, table, values, definition = schema) {
+  const entity = definition.entities.find((item) => item.tableName === table);
   const row = Object.fromEntries(entity.fields.filter((field) => Object.hasOwn(values, field.columnName) || field.defaultValue === undefined).map((field) => [field.columnName,
     Object.hasOwn(values, field.columnName) ? values[field.columnName] : field.notNull ? field.affinity === 'TEXT' ? '' : 0 : null]));
   db.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).run(...Object.values(row));
@@ -86,7 +86,7 @@ test('Room schema: unknown metadata stays null; failed transaction leaves no par
 test('schema 1 to 2 adds a false marker without changing existing downloads or relationships', () => {
   const db = database(previousSchema);
   try {
-    insert(db, 'GALLERY_METADATA', { GID: 12, TITLE: 'existing', METADATA_STATE: 'complete' });
+    insert(db, 'GALLERY_METADATA', { GID: 12, TITLE: 'existing', METADATA_STATE: 'complete' }, previousSchema);
     // 使用版本 1 的真实列清单填充记录。
     const oldDownloads = previousSchema.entities.find((item) => item.tableName === 'DOWNLOADS');
     const row = Object.fromEntries(oldDownloads.fields.map((field) => [field.columnName,

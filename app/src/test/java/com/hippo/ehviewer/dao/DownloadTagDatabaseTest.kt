@@ -21,7 +21,7 @@ import org.junit.Test
 
 /** JDBC 只提供 SQLite 引擎与 Android 接口适配；迁移、解析、同步及查询执行生产代码。 */
 class DownloadTagDatabaseTest {
-    private class Fixture(version: Int = 5) : AutoCloseable {
+    private class Fixture(version: Int = 6) : AutoCloseable {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         val sql: SupportSQLiteDatabase = proxy { name, args ->
             when (name) {
@@ -125,6 +125,64 @@ class DownloadTagDatabaseTest {
         }
 
         override fun close() = connection.close()
+    }
+
+    @Test
+    fun migratingFavoritesPreservesChildrenAndReordersMetadata(): Unit = Fixture(5).use { f ->
+        for (gid in 1L..5L) f.gallery(gid, null)
+        f.execute("INSERT INTO LOCAL_FAVORITES VALUES (1, 10), (3, 30), (4, 40)")
+        f.execute("INSERT INTO HISTORY VALUES (1, 100)")
+        f.execute("INSERT INTO READING_STATE VALUES (1, 3, X'ABCD')")
+        f.execute("INSERT INTO DOWNLOAD_LOCATIONS (GID, FORMAT, PHASE, EXPECTED_PAGES) VALUES (1, 'cbz', 'complete', 7)")
+        f.sync(1, """["artist:one"]""")
+        for ((gid, snapshot) in listOf(
+            1 to """{"favorited":true,"favoriteSlot":0,"favoriteName":"想看","rated":true}""",
+            2 to """{"favorited":true,"favoriteSlot":-2,"favoriteName":"未知槽"}""",
+            3 to """{"favorited":false,"favoriteSlot":-1}""",
+            5 to """{"favorited":true,"favoriteSlot":9}""",
+        )) {
+            f.execute("UPDATE GALLERY_METADATA SET ACCOUNT_ID='A', ACCOUNT_SNAPSHOT=? WHERE GID=?", listOf(snapshot, gid))
+        }
+        val tables = listOf("DOWNLOAD_TAG", "DOWNLOAD_TAG_STAT", "DOWNLOADS", "DOWNLOAD_LOCATIONS", "LOCAL_FAVORITES", "HISTORY")
+        val before = tables.associateWith { f.rows("SELECT * FROM $it ORDER BY 1") }
+        val v5 = f.rows("SELECT * FROM GALLERY_METADATA ORDER BY GID")
+        assertThrows(IllegalStateException::class.java) {
+            f.transaction {
+                MIGRATION_5_6.migrate(f.sql)
+                error("interrupt before commit")
+            }
+        }
+        assertEquals(v5, f.rows("SELECT * FROM GALLERY_METADATA ORDER BY GID"))
+        f.transaction { MIGRATION_5_6.migrate(f.sql) }
+        Fixture(6).use { fresh -> assertEquals(fresh.rows("PRAGMA table_info(GALLERY_METADATA)"), f.rows("PRAGMA table_info(GALLERY_METADATA)")) }
+        assertTrue(f.rows("PRAGMA foreign_key_check").isEmpty())
+        assertEquals(before, tables.associateWith { f.rows("SELECT * FROM $it ORDER BY 1") })
+        assertEquals(listOf(listOf(1, 3, "ABCD")), f.rows("SELECT GID, PAGE, hex(SPIDER_INFO) FROM READING_STATE"))
+        assertEquals(
+            listOf(
+                listOf(1, 1, 0, "想看"),
+                listOf(0, 1, null, "未知槽"),
+                listOf(1, 0, null, null),
+                listOf(1, null, null, null),
+                listOf(0, 1, 9, null),
+            ),
+            f.rows("SELECT LOCAL_FAVORITED, ONLINE_FAVORITED, FAVORITE_SLOT, FAVORITE_NAME FROM GALLERY_METADATA ORDER BY GID"),
+        )
+        assertEquals(listOf(listOf("A", """{"rated":true}""")), f.rows("SELECT ACCOUNT_ID, ACCOUNT_SNAPSHOT FROM GALLERY_METADATA WHERE GID=1"))
+    }
+
+    @Test
+    fun cachedFavoriteDisplayKeepsOnlineStateSeparateFromLocalAndSlot() {
+        val both = GalleryMetadata(1, accountId = "A", onlineFavorited = true, favoriteName = "想看", localFavorited = true)
+        assertEquals("true", both.onlineFavoritedFor("A")?.toString())
+        assertEquals("想看", both.galleryDetail("A").favoriteName)
+        assertTrue(both.galleryDetail("A").isFavorited)
+        assertEquals(0, both.copy(favoriteSlot = 0).galleryInfo("A").favoriteSlot)
+        assertEquals(null, both.onlineFavoritedFor("B"))
+        assertEquals(null, both.galleryDetail("B").favoriteName)
+        assertEquals(-1, both.galleryInfo("B").favoriteSlot)
+        assertEquals("false", both.copy(onlineFavorited = false).onlineFavoritedFor("A")?.toString())
+        assertEquals(null, GalleryMetadata(2).onlineFavoritedFor(null))
     }
 
     @Test

@@ -27,7 +27,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [GalleryMetadata::class, ReadingState::class, DownloadRecord::class, DownloadTag::class, DownloadTagStat::class, DownloadLabel::class, DownloadDirname::class, Filter::class, HistoryRecord::class, LocalFavoriteRecord::class, QuickSearch::class],
-    version = 5,
+    version = 6,
     autoMigrations = [AutoMigration(from = 1, to = 2)],
     exportSchema = true,
 )
@@ -72,7 +72,7 @@ internal val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
-internal fun mainDatabaseBuilder(context: Context, name: String) = Room.databaseBuilder(context, EhDatabase::class.java, name).addMigrations(DownloadTagIndex.MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+internal fun mainDatabaseBuilder(context: Context, name: String) = Room.databaseBuilder(context, EhDatabase::class.java, name).addMigrations(DownloadTagIndex.MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
 fun buildMainDB(context: Context): EhDatabase {
     // 独立新库不打开、不迁移、不改写 eh.db 及其 WAL；旧版本来源留待手动导入。

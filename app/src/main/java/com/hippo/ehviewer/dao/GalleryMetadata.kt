@@ -32,31 +32,37 @@ import org.json.JSONObject
 data class GalleryMetadata(
     @PrimaryKey @ColumnInfo(name = "GID") val gid: Long,
     @ColumnInfo(name = "TOKEN") val token: String? = null,
+    @ColumnInfo(name = "DETAIL_URL") val detailUrl: String? = null,
     @ColumnInfo(name = "TITLE") val title: String? = null,
     @ColumnInfo(name = "TITLE_JPN") val titleJpn: String? = null,
     @ColumnInfo(name = "THUMB") val thumb: String? = null,
     @ColumnInfo(name = "CATEGORY") val category: Int? = null,
-    @ColumnInfo(name = "POSTED") val posted: String? = null,
     @ColumnInfo(name = "UPLOADER") val uploader: String? = null,
-    @ColumnInfo(name = "RATING") val rating: Float? = null,
-    @ColumnInfo(name = "SIMPLE_LANGUAGE") val simpleLanguage: String? = null,
-    @ColumnInfo(name = "SOURCE") val source: String? = null,
-    @ColumnInfo(name = "DETAIL_URL") val detailUrl: String? = null,
+    @ColumnInfo(name = "POSTED") val posted: String? = null,
     @ColumnInfo(name = "PARENT") val parent: String? = null,
     @ColumnInfo(name = "VISIBLE") val visible: String? = null,
     @ColumnInfo(name = "LANGUAGE") val language: String? = null,
     @ColumnInfo(name = "PAGES") val pages: Int? = null,
     @ColumnInfo(name = "SIZE") val size: String? = null,
     @ColumnInfo(name = "FAVORITE_COUNT") val favoriteCount: Int? = null,
+    @ColumnInfo(name = "ONLINE_FAVORITED") val onlineFavorited: Boolean? = null,
+    @ColumnInfo(name = "FAVORITE_NAME") val favoriteName: String? = null,
     @ColumnInfo(name = "RATING_COUNT") val ratingCount: Int? = null,
+    @ColumnInfo(name = "RATING") val rating: Float? = null,
     @ColumnInfo(name = "TORRENT_COUNT") val torrentCount: Int? = null,
     @ColumnInfo(name = "TORRENT_URL") val torrentUrl: String? = null,
+    @ColumnInfo(name = "SIMPLE_LANGUAGE") val simpleLanguage: String? = null,
+    @ColumnInfo(name = "SOURCE") val source: String? = null,
     @ColumnInfo(name = "TAGS") val tags: String? = null,
     @ColumnInfo(name = "ACCOUNT_ID") val accountId: String? = null,
     @ColumnInfo(name = "ACCOUNT_SNAPSHOT") val accountSnapshot: String? = null,
     @ColumnInfo(name = "UPDATED_AT") val updatedAt: Long? = null,
     @ColumnInfo(name = "METADATA_STATE") val metadataState: String = "partial",
+    @ColumnInfo(name = "LOCAL_FAVORITED", defaultValue = "0") val localFavorited: Boolean = false,
+    @ColumnInfo(name = "FAVORITE_SLOT") val favoriteSlot: Int? = null,
 ) {
+    fun onlineFavoritedFor(account: String?): Boolean? = onlineFavorited.takeIf { account == accountId }
+
     /** 从主库恢复展示信息；账号快照仅在身份一致时用于展示，缺失仍保留为待补全。 */
     fun galleryInfo(account: String?): BaseGalleryInfo = BaseGalleryInfo(
         gid = gid,
@@ -71,10 +77,10 @@ data class GalleryMetadata(
         pages = pages ?: 0,
         simpleLanguage = simpleLanguage,
     ).apply {
+        favoriteSlot = this@GalleryMetadata.favoriteSlot.takeIf { account == accountId } ?: if (localFavorited) -1 else -2
+        if (account == accountId) favoriteName = this@GalleryMetadata.favoriteName
         if (account == accountId && accountSnapshot != null) {
             val snapshot = JSONObject(accountSnapshot)
-            favoriteSlot = snapshot.optInt("favoriteSlot", -2)
-            favoriteName = snapshot.optString("favoriteName").takeIf { it.isNotBlank() }
             favoriteNote = snapshot.optString("favoriteNote").takeIf { it.isNotBlank() }
             rated = snapshot.optBoolean("rated")
         }
@@ -90,7 +96,7 @@ data class GalleryMetadata(
         language = language,
         size = size,
         favoriteCount = favoriteCount ?: 0,
-        isFavorited = account == accountId && accountSnapshot?.let { JSONObject(it).optBoolean("favorited") } == true,
+        isFavorited = onlineFavoritedFor(account) == true,
         ratingCount = ratingCount ?: 0,
         tags = tagGroups(),
     )
@@ -116,6 +122,7 @@ data class GalleryMetadata(
     fun merge(info: GalleryInfo, url: String? = null, account: String? = null): GalleryMetadata {
         require(info.gid == gid && gid > 0)
         val detail = info as? GalleryDetail
+        val online = detail?.takeIf { url != null }
         val tagArray = detail?.tags?.let { groups ->
             JSONArray().apply {
                 groups.forEach { group ->
@@ -145,11 +152,12 @@ data class GalleryMetadata(
             torrentCount = detail?.torrentCount ?: torrentCount,
             torrentUrl = detail?.torrentUrl ?: torrentUrl,
             tags = if (detail != null) tagArray ?: tags else tags ?: tagArray,
-            accountId = if (detail != null && url != null) account else accountId,
-            accountSnapshot = if (detail != null && url != null) {
-                JSONObject().put("favorited", detail.isFavorited)
-                    .put("favoriteName", detail.favoriteName).put("favoriteSlot", detail.favoriteSlot)
-                    .put("rated", detail.rated).put("favoriteNote", detail.favoriteNote).toString()
+            onlineFavorited = online?.isFavorited ?: onlineFavorited,
+            favoriteName = if (online != null) online.favoriteName?.takeIf { it.isNotBlank() } else favoriteName,
+            favoriteSlot = if (online != null) online.favoriteSlot.takeIf { online.isFavorited && it in 0..9 } else favoriteSlot,
+            accountId = if (online != null) account else accountId,
+            accountSnapshot = if (online != null) {
+                JSONObject().put("rated", online.rated).put("favoriteNote", online.favoriteNote).toString()
             } else {
                 accountSnapshot
             },

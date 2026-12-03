@@ -87,7 +87,7 @@ class GalleryInfoScene : ToolbarScene() {
             mKeys.add(getString(R.string.key_favorite_count))
             mValues.add(if (local != null && local.favoriteCount == null) null else it.favoriteCount.toString())
             mKeys.add(getString(R.string.key_favorited))
-            mValues.add(if (local != null && (local.accountSnapshot == null || local.accountId != com.hippo.ehviewer.EhDB.currentAccount())) null else it.isFavorited.toString())
+            mValues.add(if (local == null) it.isFavorited.toString() else local.onlineFavoritedFor(com.hippo.ehviewer.EhDB.currentAccount())?.toString())
             mKeys.add(getString(R.string.key_favorite_name))
             mValues.add(it.favoriteName)
             mKeys.add(getString(R.string.key_rating_count))
