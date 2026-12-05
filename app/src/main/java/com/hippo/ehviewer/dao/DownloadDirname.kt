@@ -38,4 +38,5 @@ data class DownloadDirname(
     @ColumnInfo(name = "EXPECTED_PAGES") var expectedPages: Int = 0,
     @ColumnInfo(name = "LAST_ERROR") var lastError: String? = null,
     @ColumnInfo(name = "MANIFEST") var manifest: String? = null,
+    @ColumnInfo(name = "LEGACY_PATH_REBUILD_PENDING", defaultValue = "0") var legacyPathRebuildPending: Boolean = false,
 )

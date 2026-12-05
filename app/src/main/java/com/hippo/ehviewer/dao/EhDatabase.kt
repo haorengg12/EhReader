@@ -27,8 +27,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [GalleryMetadata::class, ReadingState::class, DownloadRecord::class, DownloadTag::class, DownloadTagStat::class, DownloadLabel::class, DownloadDirname::class, Filter::class, HistoryRecord::class, LocalFavoriteRecord::class, QuickSearch::class],
-    version = 6,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    version = 7,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 6, to = 7)],
     exportSchema = true,
 )
 abstract class EhDatabase : RoomDatabase() {

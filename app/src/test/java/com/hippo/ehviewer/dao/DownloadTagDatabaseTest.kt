@@ -21,7 +21,7 @@ import org.junit.Test
 
 /** JDBC 只提供 SQLite 引擎与 Android 接口适配；迁移、解析、同步及查询执行生产代码。 */
 class DownloadTagDatabaseTest {
-    private class Fixture(version: Int = 6) : AutoCloseable {
+    private class Fixture(version: Int = 7) : AutoCloseable {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         val sql: SupportSQLiteDatabase = proxy { name, args ->
             when (name) {
@@ -125,6 +125,33 @@ class DownloadTagDatabaseTest {
         }
 
         override fun close() = connection.close()
+    }
+
+    @Test
+    fun historyFavoritesFollowLocalMembershipAndTheActiveAccount(): Unit = Fixture().use { f ->
+        f.gallery(1, null, download = false)
+        f.execute("INSERT INTO HISTORY VALUES (1, 100)")
+        fun reload(): HistoryInfo {
+            val row = f.rows("SELECT LOCAL_FAVORITED, ONLINE_FAVORITED, ACCOUNT_ID FROM ($HISTORY_QUERY)").single()
+            return HistoryInfo().apply {
+                localFavorited = row[0] == 1
+                onlineFavorited = row[1] == 1
+                accountId = row[2] as String?
+            }
+        }
+        assertFalse(reload().favoritedFor(null))
+        f.execute("INSERT INTO LOCAL_FAVORITES VALUES (1, 10)")
+        assertTrue(reload().favoritedFor("A"))
+        assertFalse(reload().onlineFavoritedFor("A"))
+        f.execute("UPDATE GALLERY_METADATA SET ACCOUNT_ID='A', ONLINE_FAVORITED=1 WHERE GID=1")
+        assertTrue(reload().onlineFavoritedFor("A"))
+        assertTrue(reload().favoritedFor("B"))
+        f.execute("DELETE FROM LOCAL_FAVORITES WHERE GID=1")
+        assertTrue(reload().favoritedFor("A"))
+        assertFalse(reload().favoritedFor("B"))
+        assertFalse(reload().favoritedFor(null))
+        f.execute("UPDATE GALLERY_METADATA SET ONLINE_FAVORITED=0 WHERE GID=1")
+        assertFalse(reload().favoritedFor("A"))
     }
 
     @Test

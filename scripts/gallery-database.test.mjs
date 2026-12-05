@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/6.json', import.meta.url))).database;
+const schema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/7.json', import.meta.url))).database;
 const schemaV2 = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/2.json', import.meta.url))).database;
 const previousSchema = JSON.parse(readFileSync(new URL('../app/schemas/com.hippo.ehviewer.dao.EhDatabase/1.json', import.meta.url))).database;
 
