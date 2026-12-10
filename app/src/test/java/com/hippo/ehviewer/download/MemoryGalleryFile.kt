@@ -12,6 +12,8 @@ internal class MemoryGalleryFile(override var name: String, val parent: MemoryGa
     var writable = true
     var failOutput = false
     var failDelete = false
+    var deleteCount = 0
+        private set
     var failRename = false
     var failList = false
     var normalizeJpeg = false
@@ -32,7 +34,11 @@ internal class MemoryGalleryFile(override var name: String, val parent: MemoryGa
         return if (directory && !failList) children.values.toTypedArray() else null
     }
     override fun canWrite() = writable
-    override fun delete(): Boolean = !failDelete && writable && (parent?.children?.remove(name) != null)
+    override fun delete(): Boolean {
+        deleteCount++
+        return !failDelete && writable && (parent?.children?.remove(name) != null)
+    }
+    override fun deleteDirectory(): Boolean = directory && delete()
     override fun renameTo(name: String): Boolean {
         if (failRename || !writable || parent == null || parent.failRename || name in parent.children) return false
         parent.children.remove(this.name)

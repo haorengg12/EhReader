@@ -14,13 +14,22 @@ internal data class GalleryDeletionResult(
     val error: Exception? = null,
 )
 
-/** 先固定两个精确目录及递归清单，再逐文件删除；缺失视为已清理，列举失败不能视为缺失。 */
-internal class GalleryDeletionPlan private constructor(private val entries: List<Pair<GalleryFile, String?>>) {
+/** 保存已定位的目录身份，删除前复核；整目录交给存储后端处理。 */
+internal class GalleryDirectory(private val file: GalleryFile) {
+    private val identity = file.identity
+
+    init {
+        check(!file.isSymbolicLink && file.isDirectory) { "Invalid gallery directory" }
+    }
+
+    fun delete(): Boolean = !file.isSymbolicLink && file.identity == identity && file.isDirectory && file.deleteDirectory()
+}
+
+/** 仅定位对应 GID 的缓存目录与画廊目录；缺失视为已清理，列举父目录失败不能视为缺失。 */
+internal class GalleryDeletionPlan private constructor(private val directories: List<GalleryDirectory>) {
     fun delete() {
-        for ((file, identity) in entries) {
-            check(!file.isSymbolicLink && file.identity == identity) { "Gallery path changed during deletion" }
-            if (file.isDirectory) check(file.listFiles()?.isEmpty() == true) { "Gallery directory changed during deletion" }
-            check(file.delete()) { "Cannot delete gallery file" }
+        for (directory in directories) {
+            check(directory.delete()) { "Cannot delete gallery directory" }
         }
     }
 
@@ -40,23 +49,7 @@ internal class GalleryDeletionPlan private constructor(private val entries: List
             }
             val gallery = child(root, path[0])?.let { child(it, path[1]) }
             val cache = child(root, GalleryReadCache.DIRECTORY)?.let { child(it, path[1]) }
-            val entries = mutableListOf<GalleryFile>()
-            fun collect(file: GalleryFile) {
-                check(!file.isSymbolicLink) { "Refusing symbolic link in gallery" }
-                if (file.isDirectory) {
-                    val children = file.listFiles() ?: throw IOException("Cannot enumerate gallery contents")
-                    check(children.map { it.name }.distinct().size == children.size) { "Ambiguous gallery contents" }
-                    children.forEach { child ->
-                        check(DownloadLayout.segments(child.name ?: throw IOException("Missing file name")).size == 1)
-                        collect(child)
-                    }
-                }
-                entries.add(file)
-            }
-            // 两份清单均成功后才允许修改任何文件，避免缓存失败时先删掉成品。
-            cache?.let(::collect)
-            gallery?.let(::collect)
-            return GalleryDeletionPlan(entries.map { it to it.identity })
+            return GalleryDeletionPlan(listOfNotNull(cache, gallery).map(::GalleryDirectory))
         }
     }
 }

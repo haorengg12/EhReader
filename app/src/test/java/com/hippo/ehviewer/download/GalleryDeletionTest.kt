@@ -2,7 +2,9 @@
 package com.hippo.ehviewer.download
 
 import com.hippo.ehviewer.dao.DownloadDirname
+import com.hippo.unifile.RawFile
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -11,9 +13,27 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class GalleryDeletionTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    @Test
+    fun rawDirectoryDeletionUnlinksNestedDirectoryLinksWithoutDeletingTheirTargets() {
+        val gallery = temp.newFolder("gallery")
+        val sibling = temp.newFolder("sibling")
+        val saved = sibling.resolve("page").apply { writeText("saved") }
+        val nested = gallery.resolve("nested").apply { mkdir() }
+        nested.resolve("page").writeText("gallery page")
+        Files.createSymbolicLink(nested.resolve("link").toPath(), sibling.toPath())
+        assertTrue(RawFile(null, gallery).delete())
+        assertFalse(gallery.exists())
+        assertEquals("saved", saved.readText())
+    }
+
     private class Fixture {
         val root = MemoryGalleryFile("root")
         val otherRoot = MemoryGalleryFile("other")
@@ -58,7 +78,12 @@ class GalleryDeletionTest {
     @Test
     fun wholeTargetAndOnlyItsCacheAreDeletedEvenOnFirstAccess() {
         val fixture = Fixture()
+        val cachedGallery = fixture.cache.children.getValue("12")
+        fixture.gallery.failList = true
+        cachedGallery.failList = true
         assertEquals(DeletionStatus.DELETED, fixture.delete().status)
+        assertEquals(0, fixture.gallery.listCount)
+        assertEquals(0, cachedGallery.listCount)
         assertNull(fixture.category.findFile("12"))
         assertNull(fixture.cache.findFile("12"))
         assertNotNull(fixture.category.findFile("13"))
@@ -70,12 +95,12 @@ class GalleryDeletionTest {
     @Test
     fun enumerationPermissionAndWrongPathFailuresDoNotModifyAnything() {
         val fixture = Fixture()
-        fixture.cache.children.getValue("12").failList = true
+        fixture.cache.failList = true
         var result = fixture.delete()
         assertEquals(DeletionStatus.FAILED, result.status)
         assertFalse(result.filesMayBePartial)
         assertNotNull(fixture.gallery.findFile("12.cbz"))
-        fixture.cache.children.getValue("12").failList = false
+        fixture.cache.failList = false
         fixture.root.writable = false
         assertEquals(DeletionStatus.FAILED, fixture.delete().status)
         fixture.root.writable = true
@@ -89,7 +114,7 @@ class GalleryDeletionTest {
     @Test
     fun partialCleanupRetainsRecordAndRetryCompletes() {
         val fixture = Fixture()
-        val blocked = fixture.gallery.children.getValue("attachments").children.getValue("notes.txt")
+        val blocked = fixture.gallery
         blocked.failDelete = true
         val result = fixture.delete()
         assertEquals(DeletionStatus.FAILED, result.status)
@@ -103,7 +128,7 @@ class GalleryDeletionTest {
     @Test
     fun cacheFailureRetainsDownloadAndOriginalFiles() {
         val fixture = Fixture()
-        fixture.cache.children.getValue("12").children.getValue("00000001.jpg").failDelete = true
+        fixture.cache.children.getValue("12").failDelete = true
         assertEquals(DeletionStatus.FAILED, fixture.delete().status)
         assertTrue(fixture.record)
         assertNotNull(fixture.gallery.findFile("12.cbz"))
@@ -124,26 +149,25 @@ class GalleryDeletionTest {
     }
 
     @Test
-    fun unplannedFilesCannotBeRecursivelyRemoved() {
+    fun wholeDirectoryIncludesFilesAddedAfterCapture() {
         val fixture = Fixture()
         val plan = GalleryDeletionPlan.capture(fixture.location) { fixture.root }
         fixture.gallery.put("new.txt")
-        org.junit.Assert.assertThrows(IllegalStateException::class.java) { plan.delete() }
-        assertNotNull(fixture.gallery.findFile("new.txt"))
-        assertTrue(fixture.record)
+        plan.delete()
+        assertNull(fixture.category.findFile("12"))
     }
 
     @Test
     fun symbolicLinksAndChangedParentIdentityAreNeverFollowed() {
         val fixture = Fixture()
-        val file = fixture.gallery.children.getValue("attachments").children.getValue("notes.txt")
+        val file = fixture.gallery
         file.isSymbolicLink = true
         assertEquals(DeletionStatus.FAILED, fixture.delete().status)
         assertNotNull(fixture.cache.findFile("12"))
         file.isSymbolicLink = false
-        file.identity = "root/manga/12/attachments/notes.txt"
+        file.identity = "root/manga/12"
         val plan = GalleryDeletionPlan.capture(fixture.location) { fixture.root }
-        file.identity = "other-root/notes.txt"
+        file.identity = "other-root/manga/12"
         org.junit.Assert.assertThrows(IllegalStateException::class.java) { plan.delete() }
         assertNotNull(fixture.gallery.findFile("attachments")!!.findFile("notes.txt"))
     }

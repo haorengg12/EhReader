@@ -16,17 +16,18 @@ import com.hippo.ehviewer.spider.readFromCache
 import com.hippo.ehviewer.spider.readFromUniFile
 import com.hippo.unifile.TreeDocumentFile
 import com.hippo.unifile.UniFile
+import com.hippo.unifile.isSymbolicLink
 import com.hippo.unifile.openInputStream
 import com.hippo.unifile.openOutputStream
 
 /** 连接私有主库与授权文件系统；路径及发布规则由 GalleryFiles 统一执行。 */
 object DownloadStorage {
-    private val readCache = GalleryReadCache { UniFile.fromUri(application, it.toUri())?.let(::StorageFile) }
+    private val readCache = GalleryReadCache(::openRoot)
     private val files = GalleryFiles(
         EhDB::getDownloadLocation,
         EhDB::putDownloadLocation,
         EhDB::completeDownload,
-        { UniFile.fromUri(application, it.toUri())?.let(::StorageFile) },
+        ::openRoot,
         { readable((it as StorageFile).file) },
     )
 
@@ -124,15 +125,17 @@ object DownloadStorage {
     internal fun uniFile(file: GalleryFile): UniFile = (file as StorageFile).file
     internal fun removeReadCache(rootUri: String, gid: Long): Boolean = readCache.removeGallery(rootUri, gid)
 
-    internal fun captureDeletion(location: DownloadDirname): GalleryDeletionPlan = GalleryDeletionPlan.capture(location) {
-        val uri = it.toUri()
+    internal fun captureDeletion(location: DownloadDirname): GalleryDeletionPlan = GalleryDeletionPlan.capture(location, ::openRoot)
+
+    private fun openRoot(rootUri: String): GalleryFile? {
+        val uri = rootUri.toUri()
         // 保留数据库记录的精确 document URI，不能重新解释成 SAF tree 的顶层目录。
         val root = if (UniFile.isTreeUri(uri) && DocumentsContract.isDocumentUri(application, uri)) {
             TreeDocumentFile(null, application, uri)
         } else {
             UniFile.fromUri(application, uri)
         }
-        root?.let(::StorageFile)
+        return root?.let(::StorageFile)
     }
 }
 
@@ -142,9 +145,7 @@ private class StorageFile(val file: UniFile) : GalleryFile {
     override val identity: String
         get() = if (file.uri.scheme == "file") java.io.File(file.uri.path!!).canonicalPath else file.uri.toString()
     override val isSymbolicLink: Boolean
-        get() = file.uri.scheme == "file" && java.io.File(file.uri.path!!).let {
-            java.io.File(it.parentFile?.canonicalFile, it.name).absoluteFile != it.canonicalFile
-        }
+        get() = file.uri.scheme == "file" && java.io.File(file.uri.path!!).isSymbolicLink
     override fun findFile(name: String): GalleryFile? = file.findFile(name)?.let(::StorageFile)
     override fun createFile(name: String): GalleryFile? = file.createFile(name)?.let(::StorageFile)
     override fun createDirectory(name: String): GalleryFile? = file.createDirectory(name)?.let(::StorageFile)
@@ -165,6 +166,7 @@ private class StorageFile(val file: UniFile) : GalleryFile {
     }
     override fun canWrite(): Boolean = file.ensureDir() && file.canWrite()
     override fun delete(): Boolean = if (file.uri.scheme == "file") java.io.File(file.uri.path!!).delete() else file.delete()
+    override fun deleteDirectory(): Boolean = file.delete()
     override fun renameTo(name: String): Boolean = file.renameTo(name)
     override fun openInputStream() = file.openInputStream()
     override fun openOutputStream() = file.openOutputStream()

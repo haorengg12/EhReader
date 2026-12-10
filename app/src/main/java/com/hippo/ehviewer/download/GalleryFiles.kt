@@ -19,6 +19,7 @@ internal interface GalleryFile {
     fun listFiles(): Array<GalleryFile>?
     fun canWrite(): Boolean
     fun delete(): Boolean
+    fun deleteDirectory(): Boolean
     fun renameTo(name: String): Boolean
     fun openInputStream(): InputStream
     fun openOutputStream(): OutputStream
@@ -69,9 +70,10 @@ internal class GalleryFiles(
     /** SAF 逐级定位/创建，禁止将带斜杠的相对路径当单个 document name。 */
     fun resolve(root: GalleryFile, path: String, createDirectories: Boolean = false): GalleryFile? {
         var current = root
+        if (root.isSymbolicLink) return null
         for (part in DownloadLayout.segments(path)) {
             current = current.findFile(part) ?: if (createDirectories) current.createDirectory(part) ?: return null else return null
-            if (current.name != part) return null
+            if (current.name != part || current.isSymbolicLink) return null
         }
         return current
     }
@@ -129,11 +131,14 @@ internal class GalleryFiles(
         check(pages > 0)
         if (location.phase == "complete") {
             check(verify(location)) { "Completed content is missing or damaged" }
-            cleanupTemporary(location)
+            location.tempPath?.let { path -> root(location)?.let { resolve(it, path) } }?.let {
+                cleanupTemporary(GalleryDirectory(it), onStage)
+            }
             return@withGalleryLock
         }
         val root = root(location) ?: throw IOException("Download permission lost")
         val temporary = location.tempPath?.let { resolve(root, it) } ?: throw IOException("Missing temporary content")
+        val cleanup = GalleryDirectory(temporary)
         onStage("validate pages")
         // SAF 文件名查询可能跨进程。只列举一次，后续写入复用已识别的文件。
         val entries = temporary.listFiles() ?: throw IOException("Cannot enumerate temporary pages")
@@ -199,10 +204,7 @@ internal class GalleryFiles(
         checkActive()
         onStage("commit")
         commit(location)
-        // 仅在位置提交后清理本次任务的已知文件，未知内容保持原样。
-        onStage("clean temporary pages")
-        files.values.forEach { it.delete() }
-        if (temporary.listFiles()?.isEmpty() == true) temporary.delete()
+        cleanupTemporary(cleanup, onStage)
     }
 
     /** 旧版 SAF 可能将 .jpeg 创建为零字节的 .jpg。只接续空占位或内容已匹配的别名，保留其他文件。 */
@@ -252,9 +254,9 @@ internal class GalleryFiles(
         runCatching { plan.delete() }.isSuccess
     }
 
-    private fun cleanupTemporary(location: DownloadDirname) {
-        val temporary = location.tempPath?.let { path -> root(location)?.let { resolve(it, path) } } ?: return
-        location.manifest?.let(::parseManifest)?.keys.orEmpty().forEach { temporary.findFile(it)?.delete() }
-        if (temporary.listFiles()?.isEmpty() == true) temporary.delete()
+    /** 成品提交后整目录清理；提供方拒绝删除时保留完成状态，重复完成时可重试。 */
+    private fun cleanupTemporary(directory: GalleryDirectory, onStage: (String) -> Unit) {
+        onStage("clean temporary directory")
+        if (!directory.delete()) onStage("temporary directory cleanup pending")
     }
 }

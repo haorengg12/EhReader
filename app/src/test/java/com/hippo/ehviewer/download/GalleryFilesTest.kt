@@ -51,7 +51,7 @@ class GalleryFilesTest {
     }
 
     @Test
-    fun largeGalleryPublishesInOrderWithOnePageScanAndOneCleanupCheck() {
+    fun largeGalleryPublishesInOrderAndDeletesTemporaryDirectoryAfterOnePageScan() {
         val fixture = Fixture()
         val stage = fixture.start()
         val random = java.util.Random(225)
@@ -61,14 +61,37 @@ class GalleryFilesTest {
             stage.put(DownloadLayout.page(index, "jpg"), bytes)
         }
         stage.put("notes.txt")
+        val pages = stage.children.values.toList()
         fixture.files.finish(12, 225)
-        assertEquals(2, stage.listCount)
-        assertEquals(setOf("notes.txt"), stage.children.keys)
+        assertEquals(1, stage.listCount)
+        assertEquals(1, stage.deleteCount)
+        assertTrue(pages.all { it.deleteCount == 0 })
+        assertNull(fixture.target().findFile(stage.name))
         val archive = fixture.target().findFile("12.cbz")!!.data
         val manifest = GalleryArchive.manifest(archive.inputStream())
         assertEquals(225, manifest.size)
         assertEquals(DownloadLayout.page(224, "jpg"), manifest.keys.last())
         assertThrows(IllegalStateException::class.java) { GalleryArchive.manifest(archive.copyOf(archive.size - 1).inputStream()) }
+    }
+
+    @Test
+    fun completedImagesRetryOnlyTheirTemporaryDirectory() {
+        val fixture = Fixture()
+        val stage = fixture.start(false)
+        val sibling = fixture.target().createDirectory("12_123abc_tmp")!!
+        sibling.put("saved.txt")
+        stage.createDirectory("extra")!!.put("notes.txt")
+        stage.failDelete = true
+        fixture.files.finish(12, 2)
+        assertEquals("complete", fixture.records.getValue(12).phase)
+        assertNotNull(fixture.target().findFile(stage.name))
+        stage.failDelete = false
+        stage.failList = true
+        fixture.files.finish(12, 2)
+        assertEquals(1, stage.listCount)
+        assertNull(fixture.target().findFile(stage.name))
+        assertNotNull(fixture.target().findFile(sibling.name)?.findFile("saved.txt"))
+        assertTrue(fixture.files.verify(fixture.records.getValue(12)))
     }
 
     @Test
@@ -239,13 +262,12 @@ class GalleryFilesTest {
         fixture.start()
         fixture.files.finish(12, 2)
         val directory = fixture.target()
-        val nested = directory.createDirectory("attachments")!!
-        val file = nested.put("notes.txt")
-        file.failDelete = true
+        directory.createDirectory("attachments")!!.put("notes.txt")
+        directory.failDelete = true
         assertFalse(fixture.files.deleteFiles(12))
         assertTrue(fixture.records.containsKey(12))
         assertNotNull(fixture.roots.getValue("one").findFile("doujinshi"))
-        file.failDelete = false
+        directory.failDelete = false
         assertTrue(fixture.files.deleteFiles(12))
         assertTrue(fixture.records.containsKey(12))
         assertNull(fixture.roots.getValue("one").children.getValue("doujinshi").findFile("12"))
