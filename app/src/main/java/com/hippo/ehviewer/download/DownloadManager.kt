@@ -866,14 +866,14 @@ object DownloadManager {
             notifyInfoUpdated(info)
         }
 
-        override fun onFinish(finished: Int, downloaded: Int, total: Int) = dispatch {
+        override fun onFinish(finished: Int, downloaded: Int, total: Int, publishFailed: Boolean) = dispatch {
             queue.release(info.gid)
             close()
             info.finished = finished
             info.downloaded = downloaded
             info.total = total
             info.legacy = total - finished
-            info.state = if (info.legacy == 0) DownloadInfo.STATE_FINISH else DownloadInfo.STATE_FAILED
+            info.state = if (info.legacy == 0 && !publishFailed) DownloadInfo.STATE_FINISH else DownloadInfo.STATE_FAILED
             EhDB.putDownloadInfo(info)
             mDownloadListener?.onFinish(info)
             notifyInfoUpdated(info)

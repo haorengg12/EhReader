@@ -97,6 +97,54 @@ class GalleryFilesTest {
     }
 
     @Test
+    fun providerNormalizedJpegIsRenamedAndCanRetryAfterRenameFailure() {
+        val fixture = Fixture()
+        val stage = fixture.start(false)
+        stage.put("00000003.jpeg")
+        val target = fixture.target()
+        target.normalizeJpeg = true
+        target.failRename = true
+        repeat(2) {
+            assertThrows(IOException::class.java) { fixture.files.finish(12, 3) }
+            assertNull(target.findFile("00000003.jpg"))
+            assertNotNull(stage.findFile("00000003.jpeg"))
+        }
+        target.failRename = false
+        fixture.files.finish(12, 3)
+        assertNotNull(target.findFile("00000003.jpeg"))
+        assertTrue(fixture.files.verify(fixture.records.getValue(12)))
+    }
+
+    @Test
+    fun retryScatteredJpegWithOldSafPlaceholderPreservesManifestAndOtherFiles() {
+        val fixture = Fixture()
+        val stage = fixture.start(false)
+        stage.put("00000003.jpeg", byteArrayOf(1, 7, 3))
+        fixture.target().failOutput = true
+        assertThrows(IOException::class.java) { fixture.files.finish(12, 3) }
+        val manifest = fixture.records.getValue(12).manifest
+        val target = fixture.target()
+        target.failOutput = false
+        val alias = target.put("00000003.jpg", byteArrayOf(99))
+        target.put("00000003 (1).jpg", byteArrayOf(42))
+        assertThrows(IllegalStateException::class.java) { fixture.files.finish(12, 3) }
+        assertTrue(alias.data.contentEquals(byteArrayOf(99)))
+        alias.data = byteArrayOf()
+        alias.failRename = true
+        assertThrows(IllegalStateException::class.java) { fixture.files.finish(12, 3) }
+        assertNotNull(stage.findFile("00000003.jpeg"))
+        alias.failRename = false
+        fixture.files.finish(12, 3)
+        val record = fixture.records.getValue(12)
+        assertEquals("complete", record.phase)
+        assertEquals(manifest, record.manifest)
+        assertTrue(fixture.files.verify(record))
+        assertTrue(target.findFile("00000003.jpeg")!!.data.contentEquals(byteArrayOf(1, 7, 3)))
+        assertNull(target.findFile("00000003.jpg"))
+        assertTrue(target.findFile("00000003 (1).jpg")!!.data.contentEquals(byteArrayOf(42)))
+    }
+
+    @Test
     fun writtenTargetWithFailedDatabaseCommitCanResume() {
         val fixture = Fixture()
         val stage = fixture.start()

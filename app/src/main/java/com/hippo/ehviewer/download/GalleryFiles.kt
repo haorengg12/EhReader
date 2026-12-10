@@ -183,8 +183,7 @@ internal class GalleryFiles(
         } else {
             files.forEach { (name, source) ->
                 checkActive()
-                val target = parent.findFile(name) ?: parent.createFile(name) ?: throw IOException("Cannot create image")
-                check(target.name == name)
+                val target = imageTarget(parent, name, manifest.getValue(name))
                 if (runCatching { target.openInputStream().use(GalleryArchive::digest) }.getOrNull() != manifest[name]) {
                     source.openInputStream().use { input -> target.openOutputStream().use { input.copyTo(it) } }
                 }
@@ -204,6 +203,26 @@ internal class GalleryFiles(
         onStage("clean temporary pages")
         files.values.forEach { it.delete() }
         if (temporary.listFiles()?.isEmpty() == true) temporary.delete()
+    }
+
+    /** 旧版 SAF 可能将 .jpeg 创建为零字节的 .jpg。只接续空占位或内容已匹配的别名，保留其他文件。 */
+    private fun imageTarget(parent: GalleryFile, name: String, digest: String): GalleryFile {
+        parent.findFile(name)?.let { return it }
+        val alias = if (name.endsWith(".jpeg")) parent.findFile(name.removeSuffix(".jpeg") + ".jpg") else null
+        if (alias != null) {
+            check(!alias.isDirectory && !alias.isSymbolicLink) { "Conflicting image for $name" }
+            val empty = alias.openInputStream().use { it.read() == -1 }
+            check(empty || alias.openInputStream().use(GalleryArchive::digest) == digest) { "Conflicting image for $name" }
+            check(alias.renameTo(name) && alias.name == name) { "Cannot restore image name $name" }
+            return alias
+        }
+        val target = parent.createFile(name) ?: throw IOException("Cannot create image $name")
+        if (target.name != name && !(target.renameTo(name) && target.name == name)) {
+            val actual = target.name
+            target.delete()
+            throw IOException("Cannot create image $name with its exact name (provider returned $actual)")
+        }
+        return target
     }
 
     fun verify(location: DownloadDirname): Boolean = runCatching {

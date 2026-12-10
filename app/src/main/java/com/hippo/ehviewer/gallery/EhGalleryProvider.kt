@@ -137,7 +137,7 @@ class EhGalleryProvider(private val mGalleryInfo: GalleryInfo) :
         notifyPageFailed(index, error)
     }
 
-    override fun onFinish(finished: Int, downloaded: Int, total: Int) {}
+    override fun onFinish(finished: Int, downloaded: Int, total: Int, publishFailed: Boolean) {}
     override fun onGetImageSuccess(index: Int, image: Image?) {
         notifyPageSucceed(index, image!!)
     }

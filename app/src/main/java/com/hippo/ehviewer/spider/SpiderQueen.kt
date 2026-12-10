@@ -180,7 +180,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         val publish = downloadMode
         val listeners = synchronized(mSpiderListeners) { mSpiderListeners.toList() }
         finishJob = launch {
-            var success = mFinishedPages.get()
+            val success = mFinishedPages.get()
+            var publishFailed = false
             if (publish && success == size) {
                 try {
                     writeSpiderInfoToLocal()
@@ -195,15 +196,15 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                         it.lastError = error.message
                         EhDB.putDownloadLocation(it)
                     }
-                    success = (size - 1).coerceAtLeast(0)
+                    publishFailed = true
                 }
             }
-            if (success == size) {
+            if (success == size && !publishFailed) {
                 mSpiderInfo.upgradeFrom = null
                 mSpiderInfo.saveToCache()
             }
             synchronized(mSpiderListeners) {
-                listeners.filter { it in mSpiderListeners && (publish || it !== downloadListener) }.forEach { it.onFinish(success, mDownloadedPages.get(), size) }
+                listeners.filter { it in mSpiderListeners && (publish || it !== downloadListener) }.forEach { it.onFinish(success, mDownloadedPages.get(), size, publishFailed) }
             }
         }
     }
@@ -588,7 +589,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         fun onPageDownload(index: Int, contentLength: Long, receivedSize: Long, bytesRead: Int)
         fun onPageSuccess(index: Int, finished: Int, downloaded: Int, total: Int)
         fun onPageFailure(index: Int, error: String?, finished: Int, downloaded: Int, total: Int)
-        fun onFinish(finished: Int, downloaded: Int, total: Int)
+        fun onFinish(finished: Int, downloaded: Int, total: Int, publishFailed: Boolean = false)
         fun onGetImageSuccess(index: Int, image: Image?)
         fun onGetImageFailure(index: Int, error: String?)
     }
