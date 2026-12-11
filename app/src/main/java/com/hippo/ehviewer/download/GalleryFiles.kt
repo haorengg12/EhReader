@@ -88,8 +88,24 @@ internal class GalleryFiles(
         path?.let { root(location)?.let { root -> resolve(root, it) } }
     }
 
-    fun archive(gid: Long): GalleryFile? = load(gid)?.takeIf { it.phase == "complete" && it.format == "cbz" }?.let { location ->
-        location.actualPath?.let { root(location)?.let { root -> resolve(root, it) } }
+    /** 整个读取过程与同画廊的换包操作互斥，使归档与校验清单属于同一版本。 */
+    fun <T> withArchive(gid: Long, action: (DownloadDirname, GalleryFile, GalleryFile) -> T): T? = withGalleryLock(gid) {
+        val location = load(gid)?.takeIf { it.phase == "complete" && it.format == "cbz" } ?: return@withGalleryLock null
+        val root = root(location) ?: throw IOException("Download permission lost")
+        val parent = resolve(root, location.dirname!!) ?: throw IOException("Missing gallery directory")
+        ArchivePageRefresh(parent, gid).recover { parseManifest(checkNotNull(location.manifest)) }
+        val archive = resolve(root, checkNotNull(location.actualPath)) ?: throw IOException("Missing completed archive")
+        action(location, parent, archive)
+    }
+
+    fun refreshArchivePage(gid: Long, index: Int, newName: String, page: GalleryFile, checkActive: () -> Unit) {
+        withArchive(gid) { location, parent, _ ->
+            val manifest = parseManifest(checkNotNull(location.manifest))
+            check(manifest.size == location.expectedPages && readable(page))
+            ArchivePageRefresh(parent, gid).replace(manifest, index, newName, page, checkActive) { updated ->
+                save(location.copy(manifest = updated.entries.joinToString("\n") { "${it.key}:${it.value}" }))
+            }
+        } ?: error("Gallery is no longer a completed archive")
     }
 
     fun prepare(gid: Long, category: Int, rootUri: String?, cbz: Boolean): GalleryFile = withGalleryLock(gid) {
@@ -232,8 +248,10 @@ internal class GalleryFiles(
         check(manifest.size == location.expectedPages)
         val root = root(location) ?: return false
         if (location.format == "cbz") {
-            val file = location.actualPath?.let { resolve(root, it) } ?: return false
-            file.openInputStream().use(GalleryArchive::manifest) == manifest
+            withArchive(location.gid) { current, _, file ->
+                current.rootUri == location.rootUri && current.actualPath == location.actualPath && current.manifest == location.manifest &&
+                    file.openInputStream().use(GalleryArchive::manifest) == manifest
+            } == true
         } else {
             val dir = location.actualPath?.let { resolve(root, it) } ?: return false
             manifest.all { (name, digest) -> dir.findFile(name)?.openInputStream()?.use(GalleryArchive::digest) == digest }

@@ -56,6 +56,24 @@ object GalleryArchive {
         }
     }
 
+    /** 顺序复制原包，仅替换指定页；内存占用与画廊大小无关。 */
+    internal fun replacePage(input: InputStream, output: OutputStream, names: List<String>, index: Int, newName: String, page: GalleryFile, checkActive: () -> Unit) {
+        ZipInputStream(input.buffered()).use { source ->
+            ZipOutputStream(output.buffered()).use { target ->
+                target.setLevel(Deflater.BEST_SPEED)
+                names.forEachIndexed { i, name ->
+                    checkActive()
+                    check(source.nextEntry?.name == name) { "Archive page order changed" }
+                    target.putNextEntry(ZipEntry(if (i == index) newName else name))
+                    if (i == index) page.openInputStream().use { it.copyTo(target) } else source.copyTo(target)
+                    target.closeEntry()
+                    source.closeEntry()
+                }
+                check(source.nextEntry == null) { "Unexpected archive pages" }
+            }
+        }
+    }
+
     fun manifest(input: InputStream): Map<String, String> {
         val tracked = ArchiveInput(input.buffered())
         return ZipInputStream(tracked).use { zip ->

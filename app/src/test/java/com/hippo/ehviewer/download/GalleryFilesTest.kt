@@ -16,10 +16,14 @@ class GalleryFilesTest {
         val roots = mutableMapOf("one" to MemoryGalleryFile("root"), "two" to MemoryGalleryFile("root2"))
         val records = mutableMapOf<Long, DownloadDirname>()
         var commitFails = false
+        var saveFails = false
         var sequence = 0
         val files = GalleryFiles(
             { records[it]?.copy() },
-            { records[it.gid] = it.copy() },
+            {
+                if (saveFails) throw IOException("Location write failed")
+                records[it.gid] = it.copy()
+            },
             {
                 if (commitFails) throw IOException("Database commit failed")
                 records[it.gid] = it.copy()
@@ -33,6 +37,103 @@ class GalleryFilesTest {
             it.put("00000002.png", byteArrayOf(1, 4, 5))
         }
         fun target(): MemoryGalleryFile = roots.getValue("one").children.getValue("doujinshi").children.getValue("12")
+    }
+
+    @Test
+    fun refreshUpdatesOnlyOneArchiveEntryAndSurvivesAReadWithoutCache() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        val page = MemoryGalleryFile("staging").put("page", byteArrayOf(1, 9, 7))
+        f.files.refreshArchivePage(12, 0, "00000001.webp", page) {}
+        val expected = f.records.getValue(12)
+        assertTrue(f.files.verify(expected))
+        assertEquals("complete", expected.phase)
+        assertTrue(f.target().findFile(".thumb")!!.data.contentEquals(page.data))
+        f.files.withArchive(12) { _, _, archive ->
+            val content = java.io.ByteArrayOutputStream()
+            assertTrue(GalleryArchive.copyPage(archive.openInputStream(), "00000001.webp", content, GalleryArchive.digest(page.openInputStream())))
+            assertTrue(content.toByteArray().contentEquals(page.data))
+            val second = java.io.ByteArrayOutputStream()
+            assertTrue(GalleryArchive.copyPage(archive.openInputStream(), 1) { second })
+            assertTrue(second.toByteArray().contentEquals(byteArrayOf(1, 4, 5)))
+        }
+    }
+
+    @Test
+    fun concurrentRefreshesPreserveBothPagesAndReplaceTheCachedImage() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        val cache = GalleryReadCache { root -> f.roots[root] }
+        fun cached(index: Int): ByteArray = f.files.withArchive(12) { record, _, archive ->
+            val (name, hash) = record.manifest!!.lines()[index].split(':')
+            cache.page("one", 12, name, hash) { out ->
+                check(GalleryArchive.copyPage(archive.openInputStream(), name, out, hash))
+            }.openInputStream().use { it.readBytes() }
+        }!!
+        val before = cached(0)
+        val images = listOf(byteArrayOf(1, 6), byteArrayOf(1, 7))
+        val names = listOf("00000001.jpg", "00000002.png")
+        val start = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val jobs = images.mapIndexed { i, image ->
+                pool.submit {
+                    start.await()
+                    val page = MemoryGalleryFile("staging").put("page", image)
+                    f.files.refreshArchivePage(12, i, names[i], page) {}
+                }
+            }
+            start.countDown()
+            jobs.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertFalse(before.contentEquals(cached(0)))
+        images.forEachIndexed { i, image -> assertTrue(image.contentEquals(cached(i))) }
+    }
+
+    @Test
+    fun failedRefreshPreservesOriginalArchiveManifestAndCover() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        val dir = f.target()
+        val old = dir.findFile("12.cbz")!!.data.clone()
+        val cover = dir.findFile(".thumb")!!.data.clone()
+        val original = f.records.getValue(12)
+        val page = MemoryGalleryFile("staging").put("page", byteArrayOf(1, 7))
+        f.saveFails = true
+        assertThrows(IOException::class.java) { f.files.refreshArchivePage(12, 0, "00000001.jpg", page) {} }
+        assertTrue(old.contentEquals(dir.findFile("12.cbz")!!.data))
+        assertTrue(cover.contentEquals(dir.findFile(".thumb")!!.data))
+        assertEquals(original.manifest, f.records.getValue(12).manifest)
+        assertTrue(f.files.verify(original))
+        f.saveFails = false
+        page.data = byteArrayOf(0)
+        assertThrows(IllegalStateException::class.java) { f.files.refreshArchivePage(12, 0, "00000001.jpg", page) {} }
+        assertTrue(old.contentEquals(dir.findFile("12.cbz")!!.data))
+    }
+
+    @Test
+    fun interruptedSwapRecoversUsingTheCommittedManifest() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        val dir = f.target()
+        val original = f.records.getValue(12)
+        val bytes = dir.findFile("12.cbz")!!.data.clone()
+        val page = MemoryGalleryFile("staging").put("page", byteArrayOf(1, 7))
+        f.files.refreshArchivePage(12, 1, "00000002.jpeg", page) {}
+        val updated = f.records.getValue(12)
+        dir.put("12.cbz.refresh-bak", bytes)
+        assertTrue(f.files.verify(updated))
+        assertNull(dir.findFile("12.cbz.refresh-bak"))
+        dir.put("12.cbz.refresh-bak", bytes)
+        f.records[12] = original
+        assertTrue(f.files.verify(original))
+        assertTrue(bytes.contentEquals(dir.findFile("12.cbz")!!.data))
     }
 
     @Test

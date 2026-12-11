@@ -62,7 +62,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.coroutines.executeAsync
 
@@ -683,10 +682,11 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
             check(index in 0 until size)
             if (!isDownloadMode) synchronized(mFetcherJobMap) { doLaunchDownloadJob(index, force) }
             if (force) decoder.cancel(index)
-            decoder.launch(index)
+            decoder.launch(index, force && !isDownloadMode)
         }
 
         private suspend fun doInJob(index: Int, force: Boolean, skipHath: Boolean) {
+            val refreshArchive = force && DownloadStorage.isCompletedArchive(galleryInfo.gid)
             val previousPToken: String?
             val pToken: String
             pTokenLock.withLock {
@@ -696,7 +696,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 pToken = getPToken(index) ?: return updatePageState(index, STATE_FAILED, PTOKEN_FAILED_MESSAGE)
                 previousPToken = getPToken(index - 1)
 
-                mOldDownloadDir?.let { oldDir ->
+                mOldDownloadDir?.takeUnless { refreshArchive }?.let { oldDir ->
                     (mOldHashMap?.get(pToken) ?: mOldHashMap?.get(pToken.take(10)))?.let { oldIndex ->
                         if (mSpiderDen.copyFromUniFileToDownloadDir(oldDir, oldIndex, index) || mSpiderInfo.upgradeFrom?.let { mSpiderDen.copyFromArchive(it, oldIndex, index) } == true) {
                             return updatePageState(index, STATE_FINISHED)
@@ -793,14 +793,14 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                     repeat(3) { times ->
                         runCatching {
                             Log.d(WORKER_DEBUG_TAG, "Start download image $index attempt #$times")
-                            val success = withTimeout(downloadTimeout) {
-                                mSpiderDen.makeHttpCallAndSaveImage(
-                                    index,
-                                    targetImageUrl,
-                                    referer,
-                                ) { contentLength: Long, receivedSize: Long, bytesRead: Int ->
-                                    notifyPageDownload(index, contentLength, receivedSize, bytesRead)
-                                }
+                            val success = mSpiderDen.makeHttpCallAndSaveImage(
+                                index,
+                                targetImageUrl,
+                                referer,
+                                refreshArchive,
+                                downloadTimeout,
+                            ) { contentLength, receivedSize, bytesRead ->
+                                notifyPageDownload(index, contentLength, receivedSize, bytesRead)
                             }
 
                             check(success)
@@ -808,7 +808,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                             updatePageState(index, STATE_FINISHED)
                             return
                         }.onFailure {
-                            mSpiderDen.remove(index)
+                            if (!refreshArchive) mSpiderDen.remove(index)
                             Log.d(WORKER_DEBUG_TAG, "Download image $index attempt #$times failed")
                             error = when (it) {
                                 is TimeoutCancellationException -> ERROR_TIMEOUT
@@ -837,19 +837,20 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 }
             }
 
-            fun launch(index: Int) {
+            fun launch(index: Int, force: Boolean) {
                 synchronized(mDecodeJobMap) {
                     val currentJob = mDecodeJobMap[index]
                     if (currentJob?.isActive != true) {
                         mDecodeJobMap[index] = launch {
-                            doInJob(index)
+                            doInJob(index, force)
                         }
                     }
                 }
             }
 
-            private suspend fun doInJob(index: Int) {
+            private suspend fun doInJob(index: Int, force: Boolean) {
                 mFetcherJobMap[index]?.takeIf { it.isActive }?.join()
+                if (force && getPageState(index) == STATE_FAILED && DownloadStorage.isCompletedArchive(galleryInfo.gid)) return
                 val src = try {
                     mSpiderDen.getImageSource(index) ?: return
                 } catch (error: CancellationException) {

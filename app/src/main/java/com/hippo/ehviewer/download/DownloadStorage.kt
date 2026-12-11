@@ -41,7 +41,13 @@ object DownloadStorage {
             (files.imageDirectory(gid) as? StorageFile)?.file
         }
     }
-    fun archive(gid: Long): UniFile? = (files.archive(gid) as? StorageFile)?.file
+    fun copyArchivePage(gid: Long, index: Int, output: (String) -> java.io.OutputStream): Boolean = files.withArchive(gid) { _, _, archive ->
+        GalleryArchive.copyPage(archive.openInputStream(), index, output)
+    } == true
+
+    fun refreshArchivePage(gid: Long, index: Int, name: String, page: UniFile, checkActive: () -> Unit) {
+        files.refreshArchivePage(gid, index, name, StorageFile(page), checkActive)
+    }
 
     fun isCompletedArchive(gid: Long): Boolean = EhDB.getDownloadLocation(gid)?.let { it.phase == "complete" && it.format == "cbz" } == true
 
@@ -57,14 +63,12 @@ object DownloadStorage {
     }
 
     /** 按需解压一页到对应根的 temp_read/GID，读取和重试均不向成品目录写图片。 */
-    fun readArchivePage(gid: Long, index: Int): UniFile? {
-        val location = EhDB.getDownloadLocation(gid)?.takeIf { it.phase == "complete" && it.format == "cbz" } ?: return null
+    fun readArchivePage(gid: Long, index: Int): UniFile? = files.withArchive(gid) { location, _, archive ->
         val root = location.rootUri ?: throw java.io.IOException("Download root unavailable")
         val item = location.manifest?.lines()?.getOrNull(index) ?: throw java.io.IOException("Missing page manifest")
         val name = item.substringBefore(':')
         check(DownloadLayout.pagePattern.matches(name) && name.substringBefore('.').toInt() == index + 1) { "Invalid page manifest" }
-        val archive = archive(gid) ?: throw java.io.IOException("Missing completed archive")
-        return (
+        (
             readCache.page(root, gid, name, item.substringAfter(':')) { output ->
                 archive.openInputStream().use { input ->
                     check(GalleryArchive.copyPage(input, name, output, item.substringAfter(':'))) { "Missing archive page" }

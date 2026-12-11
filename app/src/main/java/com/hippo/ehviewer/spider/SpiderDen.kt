@@ -16,6 +16,7 @@
 package com.hippo.ehviewer.spider
 
 import android.util.Log
+import com.hippo.ehviewer.EhApplication.Companion.application
 import com.hippo.ehviewer.EhApplication.Companion.imageCache as sCache
 import com.hippo.ehviewer.EhApplication.Companion.nonCacheOkHttpClient
 import com.hippo.ehviewer.EhDB
@@ -39,8 +40,13 @@ import com.hippo.util.runInterruptibleOkio
 import com.hippo.util.runSuspendCatching
 import com.hippo.util.sendTo
 import com.hippo.yorozuya.FileUtils
+import java.io.File
 import java.io.IOException
 import java.util.Locale
+import kotlin.time.Duration
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import okhttp3.Response
 import okhttp3.coroutines.executeAsync
 import okio.buffer
@@ -123,9 +129,8 @@ class SpiderDen(private val mGalleryInfo: GalleryInfo) {
     }
 
     fun copyFromArchive(gid: Long, oldIndex: Int, index: Int): Boolean = runCatching {
-        val archive = DownloadStorage.archive(gid) ?: return false
         val dir = downloadDir ?: return false
-        GalleryArchive.copyPage(archive.openInputStream(), oldIndex) { extension ->
+        DownloadStorage.copyArchivePage(gid, oldIndex) { extension ->
             (dir.createFile(perFilename(index, ".$extension")) ?: throw IOException("Cannot copy archive page")).openOutputStream()
         }
     }.getOrDefault(false)
@@ -198,17 +203,33 @@ class SpiderDen(private val mGalleryInfo: GalleryInfo) {
         index: Int,
         url: String,
         referer: String?,
+        refreshArchive: Boolean,
+        timeout: Duration,
         notifyProgress: (Long, Long, Int) -> Unit,
     ): Boolean {
-        // TODO: Use HttpEngine[https://developer.android.com/reference/android/net/http/HttpEngine] directly here if available
-        // Since we don't want unnecessary copy between jvm heap & native heap
-        nonCacheOkHttpClient.newCall(EhRequestBuilder(url, referer).build()).executeAsync().use {
-            if (it.code >= 400) return false
-            return saveFromHttpResponse(index, it, notifyProgress)
+        val staged = if (refreshArchive) File.createTempFile("cbz-page-", ".part", application.cacheDir) else null
+        try {
+            val page = UniFile.fromFile(staged)
+            var newName = ""
+            val saved = withTimeout(timeout) {
+                nonCacheOkHttpClient.newCall(EhRequestBuilder(url, referer).build()).executeAsync().use { response ->
+                    if (!response.isSuccessful) return@use false
+                    val extension = response.body.contentType()?.subtype ?: "jpg"
+                    newName = perFilename(index, fixExtension(".$extension"))
+                    saveFromHttpResponse(index, response, page, notifyProgress)
+                }
+            }
+            if (saved && page != null) {
+                val context = currentCoroutineContext()
+                DownloadStorage.refreshArchivePage(mGid, index, newName, page) { context.ensureActive() }
+            }
+            return saved
+        } finally {
+            staged?.delete()
         }
     }
 
-    private suspend fun saveFromHttpResponse(index: Int, response: Response, notifyProgress: (Long, Long, Int) -> Unit): Boolean {
+    private suspend fun saveFromHttpResponse(index: Int, response: Response, staged: UniFile?, notifyProgress: (Long, Long, Int) -> Unit): Boolean {
         val url = response.request.url.toString()
         val extension = response.body.contentType()?.subtype ?: "jpg"
         val length = response.body.contentLength()
@@ -234,6 +255,11 @@ class SpiderDen(private val mGalleryInfo: GalleryInfo) {
                 }
             }
             return ret
+        }
+
+        if (staged != null) {
+            val received = doSave(staged)
+            return received > 0 && (length < 0 || received == length)
         }
 
         findDownloadFileForIndex(index, extension)?.let { part ->
