@@ -45,7 +45,14 @@ class GalleryFilesTest {
         f.start()
         f.files.finish(12, 2)
         val page = MemoryGalleryFile("staging").put("page", byteArrayOf(1, 9, 7))
-        f.files.refreshArchivePage(12, 0, "00000001.webp", page) {}
+        val original = f.target().findFile("12.cbz")!!.data.clone()
+        var deliveries = 0
+        f.files.refreshArchivePage(12, 0, "00000001.webp", page) {
+            deliveries++
+            assertTrue(f.target().findFile("12.cbz")!!.data.contentEquals(original))
+            assertTrue(f.target().findFile("12.cbz.refresh-part")!!.data.isEmpty())
+        }
+        assertEquals(1, deliveries)
         val expected = f.records.getValue(12)
         assertTrue(f.files.verify(expected))
         assertEquals("complete", expected.phase)
@@ -58,6 +65,23 @@ class GalleryFilesTest {
             assertTrue(GalleryArchive.copyPage(archive.openInputStream(), 1) { second })
             assertTrue(second.toByteArray().contentEquals(byteArrayOf(1, 4, 5)))
         }
+    }
+
+    @Test
+    fun cancelledBeforeDisplayKeepsTheOriginalArchive() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        val original = f.target().findFile("12.cbz")!!.data.clone()
+        val page = MemoryGalleryFile("staging").put("page", byteArrayOf(1, 8))
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            f.files.refreshArchivePage(12, 1, "00000002.jpg", page) {
+                throw java.util.concurrent.CancellationException()
+            }
+        }
+        assertTrue(f.target().findFile("12.cbz")!!.data.contentEquals(original))
+        assertNull(f.target().findFile("12.cbz.refresh-part"))
+        assertTrue(f.files.verify(f.records.getValue(12)))
     }
 
     @Test

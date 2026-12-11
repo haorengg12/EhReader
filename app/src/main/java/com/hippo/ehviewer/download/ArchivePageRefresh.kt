@@ -43,7 +43,7 @@ internal class ArchivePageRefresh(private val directory: GalleryFile, gid: Long)
         }
     }
 
-    fun replace(old: Map<String, String>, index: Int, newName: String, page: GalleryFile, checkActive: () -> Unit, save: (Map<String, String>) -> Unit) {
+    fun replace(old: Map<String, String>, index: Int, newName: String, page: GalleryFile, onPageReady: () -> Unit, save: (Map<String, String>) -> Unit) {
         val names = old.keys.toList()
         require(index in names.indices)
         require(DownloadLayout.pagePattern.matches(newName) && newName.substringBefore('.').toInt() == index + 1)
@@ -55,11 +55,12 @@ internal class ArchivePageRefresh(private val directory: GalleryFile, gid: Long)
         file(pendingName)?.let { check(it.delete()) { "Cannot discard interrupted refresh" } }
         val pending = create(pendingName)
         try {
+            // 新页已通过校验，先交给阅读器。此后即使翻页或关闭阅读器也完成本次换包。
+            onPageReady()
             original.openInputStream().use { input ->
-                pending.openOutputStream().use { GalleryArchive.replacePage(input, it, names, index, newName, page, checkActive) }
+                pending.openOutputStream().use { GalleryArchive.replacePage(input, it, names, index, newName, page) }
             }
             check(matches(pending, updated)) { "Refreshed archive verification failed" }
-            checkActive()
             check(original.renameTo(backupName) && original.name == backupName) { "Cannot preserve old archive" }
             try {
                 check(pending.renameTo(name) && pending.name == name) { "Cannot publish refreshed archive" }

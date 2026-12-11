@@ -98,11 +98,11 @@ internal class GalleryFiles(
         action(location, parent, archive)
     }
 
-    fun refreshArchivePage(gid: Long, index: Int, newName: String, page: GalleryFile, checkActive: () -> Unit) {
+    fun refreshArchivePage(gid: Long, index: Int, newName: String, page: GalleryFile, onPageReady: () -> Unit) {
         withArchive(gid) { location, parent, _ ->
             val manifest = parseManifest(checkNotNull(location.manifest))
             check(manifest.size == location.expectedPages && readable(page))
-            ArchivePageRefresh(parent, gid).replace(manifest, index, newName, page, checkActive) { updated ->
+            ArchivePageRefresh(parent, gid).replace(manifest, index, newName, page, onPageReady) { updated ->
                 save(location.copy(manifest = updated.entries.joinToString("\n") { "${it.key}:${it.value}" }))
             }
         } ?: error("Gallery is no longer a completed archive")

@@ -45,8 +45,8 @@ object DownloadStorage {
         GalleryArchive.copyPage(archive.openInputStream(), index, output)
     } == true
 
-    fun refreshArchivePage(gid: Long, index: Int, name: String, page: UniFile, checkActive: () -> Unit) {
-        files.refreshArchivePage(gid, index, name, StorageFile(page), checkActive)
+    fun refreshArchivePage(gid: Long, index: Int, name: String, page: UniFile, onPageReady: () -> Unit) {
+        files.refreshArchivePage(gid, index, name, StorageFile(page), onPageReady)
     }
 
     fun isCompletedArchive(gid: Long): Boolean = EhDB.getDownloadLocation(gid)?.let { it.phase == "complete" && it.format == "cbz" } == true

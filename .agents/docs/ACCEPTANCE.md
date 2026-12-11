@@ -616,3 +616,9 @@
 - **内容** 阅读器联网刷新单页后流式重写 CBZ，验证其余页的散列，提交新清单并按需重建阅读缓存。刷新首页同步本地封面，换包中断时依据已提交清单恢复。
 - **文件** 下载模块的 ArchivePageRefresh、GalleryArchive、GalleryFiles、DownloadStorage，阅读器的 SpiderDen、SpiderQueen 及 GalleryFilesTest。[统一需求](../../../需求分析记录整理.md) · [下载位置字段说明](../../../EhReader数据库表结构与关系一览.md)
 - **结果** 101 项 JVM 测试和 69 项脚本测试通过。四项新回归覆盖换扩展名、并发刷新与旧缓存、提交失败回滚、换包中断恢复。Spotless、ARM64 Debug 构建和包校验通过，lint 为 0 项错误、223 项警告。真机联网刷新及离线重读待验。
+
+## 2026-12-11 CBZ 单页刷新即时显示
+
+- **内容** 阅读器直接解码下载的新页，在开始重写归档前更新当前页。新图交付后继续写回 CBZ；本地写入失败时报告错误，沿用原包恢复。
+- **文件** 下载模块的 ArchivePageRefresh、GalleryArchive、GalleryFiles、DownloadStorage，阅读器的 SpiderQueen、SpiderDen、EhGalleryProvider、GalleryProvider、GalleryActivity，GalleryFilesTest、应用版本与[统一需求](../../../需求分析记录整理.md)。
+- **结果** 102 项 JVM 测试、69 项脚本测试、Spotless 和 ARM64 Debug 构建通过。覆盖新图交付与换包先后顺序、显示前取消、缓存与回滚。lint 为 0 项错误、223 项警告。签名与 1.9.0.8 一致，已核验散列与对齐。真机阅读页显示及离线重读待验。[1.9.0.9 测试包与校验材料](../../../release/2026年12月11日-21时57分43秒-1.9.0.9/)

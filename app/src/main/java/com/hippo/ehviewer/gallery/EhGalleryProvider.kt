@@ -134,6 +134,7 @@ class EhGalleryProvider(private val mGalleryInfo: GalleryInfo) :
         downloaded: Int,
         total: Int,
     ) {
+        removeCache(index)
         notifyPageFailed(index, error)
     }
 

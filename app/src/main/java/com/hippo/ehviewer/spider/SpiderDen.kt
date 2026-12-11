@@ -44,8 +44,6 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlin.time.Duration
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import okhttp3.Response
 import okhttp3.coroutines.executeAsync
@@ -205,6 +203,7 @@ class SpiderDen(private val mGalleryInfo: GalleryInfo) {
         referer: String?,
         refreshArchive: Boolean,
         timeout: Duration,
+        onArchivePage: suspend (String, UniFile) -> Unit,
         notifyProgress: (Long, Long, Int) -> Unit,
     ): Boolean {
         val staged = if (refreshArchive) File.createTempFile("cbz-page-", ".part", application.cacheDir) else null
@@ -219,10 +218,7 @@ class SpiderDen(private val mGalleryInfo: GalleryInfo) {
                     saveFromHttpResponse(index, response, page, notifyProgress)
                 }
             }
-            if (saved && page != null) {
-                val context = currentCoroutineContext()
-                DownloadStorage.refreshArchivePage(mGid, index, newName, page) { context.ensureActive() }
-            }
+            if (saved && page != null) onArchivePage(newName, page)
             return saved
         } finally {
             staged?.delete()
