@@ -28,6 +28,7 @@ import coil3.request.crossfade
 import coil3.size.Size
 import com.hippo.drawable.PreciselyClipDrawable
 import com.hippo.ehviewer.R
+import com.hippo.ehviewer.coil.PreviewSpriteRetries
 
 open class LoadImageView @JvmOverloads constructor(
     context: Context,
@@ -36,6 +37,7 @@ open class LoadImageView @JvmOverloads constructor(
 ) : FixedAspectImageView(context, attrs, defStyleAttr),
     View.OnClickListener,
     View.OnLongClickListener {
+    internal var previewRetries: PreviewSpriteRetries? = null
     private var mOffsetX = Int.MIN_VALUE
     private var mOffsetY = Int.MIN_VALUE
     private var mClipWidth = Int.MIN_VALUE
@@ -89,7 +91,9 @@ open class LoadImageView @JvmOverloads constructor(
         mUrl = url
         mCrossfade = crossfade
         mHardware = hardware
+        val retries = previewRetries?.takeIf { mOffsetX != Int.MIN_VALUE }
         load(url) {
+            if (retries != null) extras[PreviewSpriteRetries.key] = retries
             // https://coil-kt.github.io/coil/recipes/#shared-element-transitions
             allowHardware(hardware)
             placeholderMemoryCacheKey(key)
@@ -99,12 +103,12 @@ open class LoadImageView @JvmOverloads constructor(
             if (!crossfade) crossfade(false)
             listener(
                 { setRetry(false) },
-                { setRetry(true) },
+                { setRetry(retries == null) },
                 { _, _ ->
-                    val errorDrawable = ContextCompat.getDrawable(context, R.drawable.image_failed)
+                    val errorDrawable = if (retries == null) ContextCompat.getDrawable(context, R.drawable.image_failed) else null
                     onPreSetImageDrawable(errorDrawable, true)
                     super.setImageDrawable(errorDrawable)
-                    setRetry(true)
+                    setRetry(retries == null)
                 },
                 { _, _ -> setRetry(false) },
             )

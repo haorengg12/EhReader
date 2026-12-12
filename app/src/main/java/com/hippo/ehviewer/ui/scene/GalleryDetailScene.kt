@@ -101,6 +101,7 @@ import com.hippo.ehviewer.client.parser.HomeParser
 import com.hippo.ehviewer.client.parser.RateGalleryParser
 import com.hippo.ehviewer.client.parser.TorrentParser
 import com.hippo.ehviewer.client.thumbUrl
+import com.hippo.ehviewer.coil.PreviewSpriteRetries
 import com.hippo.ehviewer.dao.DownloadInfo
 import com.hippo.ehviewer.dao.Filter
 import com.hippo.ehviewer.dao.GalleryMetadata
@@ -1004,6 +1005,7 @@ class GalleryDetailScene :
         }
         mGridLayout!!.setColumnSize(Settings.previewSize)
         mGridLayout!!.setStrategy(SimpleGridAutoSpanLayout.STRATEGY_SUITABLE_SIZE)
+        val retries = PreviewSpriteRetries()
         val size = previewNum.coerceAtMost(previewSet.size())
         for (i in 0 until size) {
             val view = inflater.inflate(R.layout.item_gallery_preview, mGridLayout, false)
@@ -1013,6 +1015,7 @@ class GalleryDetailScene :
             image.setOnClickListener(this)
             val text = view.findViewById<TextView>(R.id.text)
             text.text = (previewSet.getPosition(i) + 1).toString()
+            image.previewRetries = retries
             previewSet.load(image, gd.gid, i)
         }
     }

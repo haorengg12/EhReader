@@ -40,6 +40,7 @@ import com.hippo.ehviewer.client.data.GalleryInfo
 import com.hippo.ehviewer.client.data.GalleryPreview
 import com.hippo.ehviewer.client.data.PreviewSet
 import com.hippo.ehviewer.client.exception.EhException
+import com.hippo.ehviewer.coil.PreviewSpriteRetries
 import com.hippo.ehviewer.ui.GalleryActivity
 import com.hippo.util.getParcelableCompat
 import com.hippo.widget.ContentLayout
@@ -52,6 +53,7 @@ import com.hippo.yorozuya.ViewUtils
 import java.util.Locale
 
 class GalleryPreviewsScene : ToolbarScene() {
+    private val previewRetries = PreviewSpriteRetries()
     private var mGalleryInfo: GalleryInfo? = null
     private var mRecyclerView: EasyRecyclerView? = null
     private var mAdapter: GalleryPreviewAdapter? = null
@@ -200,6 +202,7 @@ class GalleryPreviewsScene : ToolbarScene() {
             for (i in 0 until size) {
                 list.add(previewSet.getGalleryPreview(mGalleryInfo!!.gid, i))
             }
+            list.forEach { it.imageUrl?.let(previewRetries.failures::remove) }
             mHelper!!.onGetPageData(
                 taskId,
                 result.second,
@@ -257,6 +260,7 @@ class GalleryPreviewsScene : ToolbarScene() {
         @SuppressLint("SetTextI18n")
         override fun onBindViewHolder(holder: GalleryPreviewHolder, position: Int) {
             mHelper?.getDataAtEx(position)?.let {
+                holder.image.previewRetries = previewRetries
                 it.load(holder.image)
                 holder.text.text = (it.position + 1).toString()
             }

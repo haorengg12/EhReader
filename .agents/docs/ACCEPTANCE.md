@@ -622,3 +622,9 @@
 - **内容** 阅读器直接解码下载的新页，在开始重写归档前更新当前页。新图交付后继续写回 CBZ；本地写入失败时报告错误，沿用原包恢复。
 - **文件** 下载模块的 ArchivePageRefresh、GalleryArchive、GalleryFiles、DownloadStorage，阅读器的 SpiderQueen、SpiderDen、EhGalleryProvider、GalleryProvider、GalleryActivity，GalleryFilesTest、应用版本与[统一需求](../../../需求分析记录整理.md)。
 - **结果** 102 项 JVM 测试、69 项脚本测试、Spotless 和 ARM64 Debug 构建通过。覆盖新图交付与换包先后顺序、显示前取消、缓存与回滚。lint 为 0 项错误、223 项警告。签名与 1.9.0.8 一致，已核验散列与对齐。真机阅读页显示及离线重读待验。[1.9.0.9 测试包与校验材料](../../../release/2026年12月11日-21时57分43秒-1.9.0.9/)
+
+## 2026-12-12 画廊预览拼图失败重试
+
+- **内容** 详情页和预览列表的普通拼图加载失败后绕过内存及磁盘缓存重试一次。同批缩略图共用失败结果，重试失败时图片留空，保留页码与阅读入口。
+- **文件** MergeInterceptor、LoadImageView、GalleryDetailScene、GalleryPreviewsScene。
+- **结果** 离线模拟 20 个并发请求，持续失败时共加载两次，验证重试成功、其他拼图独立加载和刷新后恢复。102 项 JVM 测试、69 项脚本测试、Spotless、ARM64 Debug 构建和包校验通过。lint 为 0 项错误、223 项警告。画廊 4391796 前 40 页待真机复测。

@@ -17,20 +17,48 @@
  */
 package com.hippo.ehviewer.coil
 
+import coil3.Extras
 import coil3.decode.DataSource
 import coil3.intercept.Interceptor
+import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.hippo.ehviewer.client.isNormalPreviewKey
+import java.util.concurrent.ConcurrentHashMap
+
+class PreviewSpriteRetries {
+    val failures = ConcurrentHashMap<String, Throwable>()
+
+    companion object {
+        val key = Extras.Key<PreviewSpriteRetries?>(null)
+    }
+}
 
 object MergeInterceptor : Interceptor {
     private val mutex = NamedMutex<String>()
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val req = chain.request
-        val key = req.memoryCacheKey?.takeIf { it.isNormalPreviewKey }
+        val retries = req.extras[PreviewSpriteRetries.key]
+        val key = req.memoryCacheKey?.takeIf { retries != null || it.isNormalPreviewKey }
         return if (key != null) {
-            val (result, suspended) = mutex.withLockNeedSuspend(key) { chain.proceed() }
+            val (result, suspended) = mutex.withLockNeedSuspend(key) {
+                if (retries == null) return@withLockNeedSuspend chain.proceed()
+                val url = req.data.toString()
+                retries.failures[url]?.let {
+                    return@withLockNeedSuspend ErrorResult(image = null, request = req, throwable = it)
+                }
+                val first = chain.proceed()
+                if (first !is ErrorResult) return@withLockNeedSuspend first
+                val fresh = req.newBuilder()
+                    .memoryCachePolicy(CachePolicy.WRITE_ONLY)
+                    .diskCachePolicy(CachePolicy.WRITE_ONLY)
+                    .build()
+                chain.withRequest(fresh).proceed().also {
+                    if (it is ErrorResult) retries.failures[url] = it.throwable
+                }
+            }
             when (result) {
                 is SuccessResult if (suspended) -> result.copy(dataSource = DataSource.MEMORY)
                 else -> result
