@@ -37,6 +37,7 @@ import com.hippo.ehviewer.dao.LocalFavoriteInfo
 import com.hippo.ehviewer.dao.LocalFavoriteRecord
 import com.hippo.ehviewer.dao.QuickSearch
 import com.hippo.ehviewer.dao.ReadingState
+import com.hippo.ehviewer.dao.SearchHistoryBackup
 import com.hippo.ehviewer.dao.mainDatabaseBuilder
 import com.hippo.ehviewer.download.DownloadManager
 import com.hippo.unifile.UniFile
@@ -517,7 +518,7 @@ object EhDB {
         for (item in list) to.insert(item)
     }
 
-    /** 新版备份包括全部 GID 关系、位置及阅读状态；不含图片与目录授权。 */
+    /** 备份主库及搜索框历史，不含图片与目录授权。 */
     @Synchronized
     fun exportDB(context: Context, uri: Uri): Boolean {
         val name = "ehreader.export.db"
@@ -534,6 +535,7 @@ object EhDB {
                         copyDao(db.downloadLabelDao(), target.downloadLabelDao())
                         copyDao(db.downloadDirnameDao(), target.downloadDirnameDao())
                         copyDao(db.quickSearchDao(), target.quickSearchDao())
+                        SearchHistoryBackup.write(target.openHelper.writableDatabase, EhApplication.searchDatabase.historySnapshot())
                         copyDao(db.filterDao(), target.filterDao())
                         DownloadTagIndex.rebuild(target.openHelper.writableDatabase)
                     }
@@ -544,7 +546,7 @@ object EhDB {
         }.onFailure { Log.e(TAG, "Backup failed", it) }.getOrDefault(false).also { context.deleteDatabase(name) }
     }
 
-    /** 将 EhReader 备份副本升级到当前结构，再按业务表补入缺失记录，合并失败时整体回滚。 */
+    /** 将 EhReader 备份副本升级到当前结构，主库与独立的搜索建议库各自使用事务。 */
     @Synchronized
     fun importDB(context: Context, uri: Uri): String? {
         val name = "ehreader.restore.db"
@@ -562,6 +564,7 @@ object EhDB {
                     val locations = source.downloadDirnameDao().list()
                     val labels = source.downloadLabelDao().list()
                     val searches = source.quickSearchDao().list()
+                    val keywords = SearchHistoryBackup.read(source.openHelper.readableDatabase)
                     val filters = source.filterDao().list()
                     db.runInTransaction {
                         metadata.forEach { if (getGalleryMetadata(it.gid) == null) db.galleryMetadataDao().put(it) }
@@ -579,6 +582,7 @@ object EhDB {
                         }
                         filters.forEach { item -> if (item !in db.filterDao().list()) addFilter(item) }
                         DownloadTagIndex.rebuild(db.openHelper.writableDatabase)
+                        if (keywords.isNotEmpty()) EhApplication.searchDatabase.mergeHistory(keywords)
                     }
                 }
             null

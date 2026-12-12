@@ -535,7 +535,7 @@
     <string name="settings_advanced_backup_favorite_success">备份收藏列表成功</string>
     <string name="settings_advanced_backup_favorite_failed">备份收藏列表失败</string>
     <string name="settings_advanced_export_data">导出数据</string>
-    <string name="settings_advanced_export_data_summary">保存数据至外置存储器，例如下载列表，快速搜索列表</string>
+    <string name="settings_advanced_export_data_summary">将下载列表、快速搜索、搜索历史等数据备份到外置存储器</string>
     <string name="settings_advanced_export_data_to">已导出数据至 %s</string>
     <string name="settings_advanced_export_data_failed">导出数据失败</string>
     <string name="settings_advanced_import_data">导入数据</string>

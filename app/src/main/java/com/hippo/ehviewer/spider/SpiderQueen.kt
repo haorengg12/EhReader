@@ -364,6 +364,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         // 独立收尾任务等待所有写文件/写库协程退出，删除操作可等待本任务，避免退出后重建位置。
         return CoroutineScope(Dispatchers.IO).launch {
             queenScope.coroutineContext[Job]!!.cancelAndJoin()
+            mSpiderDen.closeArchive()
             runCatching {
                 writeSpiderInfoToLocal()
             }.onFailure {
@@ -712,9 +713,9 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 pToken = getPToken(index) ?: return updatePageState(index, STATE_FAILED, PTOKEN_FAILED_MESSAGE)
                 previousPToken = getPToken(index - 1)
 
-                mOldDownloadDir?.takeUnless { refreshArchive }?.let { oldDir ->
+                if (!refreshArchive && (mOldDownloadDir != null || mSpiderInfo.upgradeFrom != null)) {
                     (mOldHashMap?.get(pToken) ?: mOldHashMap?.get(pToken.take(10)))?.let { oldIndex ->
-                        if (mSpiderDen.copyFromUniFileToDownloadDir(oldDir, oldIndex, index) || mSpiderInfo.upgradeFrom?.let { mSpiderDen.copyFromArchive(it, oldIndex, index) } == true) {
+                        if (mOldDownloadDir?.let { mSpiderDen.copyFromUniFileToDownloadDir(it, oldIndex, index) } == true || mSpiderInfo.upgradeFrom?.let { mSpiderDen.copyFromArchive(it, oldIndex, index) } == true) {
                             return updatePageState(index, STATE_FINISHED)
                         }
                     }
@@ -787,7 +788,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                     val targetImageUrl: String?
                     val referer: String?
 
-                    if (Settings.getDownloadOriginImage(mSpiderDen.downloadDir != null) && originImageUrl != null) {
+                    if (Settings.getDownloadOriginImage(refreshArchive || mSpiderDen.downloadDir != null) && originImageUrl != null) {
                         if (retries == 1 && skipHathKey != null) {
                             originImageUrl += if ("?" in originImageUrl!!) {
                                 "&nl=$skipHathKey"
@@ -870,7 +871,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 try {
                     context.ensureActive()
                     checkNotNull(image) { DECODE_ERROR }
-                    DownloadStorage.refreshArchivePage(galleryInfo.gid, index, name, page) {
+                    mSpiderDen.refreshArchivePage(index, name, page) {
                         context.ensureActive()
                         if (mReadReference > 0) {
                             notifyGetImageSuccess(index, image)
@@ -897,8 +898,13 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 fetch?.join()
                 // CBZ 刷新已从下载到的页面直接通知阅读器，避免换包后重复解压、解码。
                 if (force && DownloadStorage.isCompletedArchive(galleryInfo.gid)) return
-                val src = try {
-                    mSpiderDen.getImageSource(index) ?: return
+                val image = try {
+                    // 限制在途页面的内存占用，等待解码许可时不提前解压 CBZ。
+                    mSemaphore.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        val src = mSpiderDen.getImageSource(index) ?: return
+                        Image.decode(src)
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -906,7 +912,6 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                     notifyGetImageFailure(index, READ_ERROR)
                     return
                 }
-                val image = mSemaphore.withPermit { Image.decode(src) }
                 runCatching {
                     currentCoroutineContext().ensureActive()
                 }.onFailure {

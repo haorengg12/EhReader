@@ -10,6 +10,7 @@ import com.hippo.ehviewer.EhDB
 import com.hippo.ehviewer.Settings
 import com.hippo.ehviewer.client.data.GalleryInfo
 import com.hippo.ehviewer.dao.DownloadDirname
+import com.hippo.ehviewer.jni.mapCbz
 import com.hippo.ehviewer.spider.SpiderInfo
 import com.hippo.ehviewer.spider.encodeSpiderInfo
 import com.hippo.ehviewer.spider.readFromCache
@@ -32,13 +33,14 @@ object DownloadStorage {
     )
 
     fun container(gid: Long): UniFile? = (files.container(gid) as? StorageFile)?.file
-    fun imageDirectory(gid: Long): UniFile? {
-        val location = EhDB.getDownloadLocation(gid)
-        return if (location?.phase == "complete" && location.format == "cbz") {
-            val root = location.rootUri ?: throw java.io.IOException("Download root unavailable")
-            (readCache.directory(root, gid) as StorageFile).file
-        } else {
-            (files.imageDirectory(gid) as? StorageFile)?.file
+    fun imageDirectory(gid: Long): UniFile? = (files.imageDirectory(gid) as? StorageFile)?.file
+
+    internal fun cbzReader(gid: Long) = CbzReader(gid, files) { archive ->
+        try {
+            mapCbz(uniFile(archive))
+        } catch (error: java.io.IOException) {
+            Log.w("DownloadStorage", "CBZ mapping unavailable, using stream", error)
+            null
         }
     }
     fun copyArchivePage(gid: Long, index: Int, output: (String) -> java.io.OutputStream): Boolean = files.withArchive(gid) { _, _, archive ->
@@ -62,7 +64,7 @@ object DownloadStorage {
         }
     }
 
-    /** 按需解压一页到对应根的 temp_read/GID，读取和重试均不向成品目录写图片。 */
+    /** 仅在无法映射或不能直接读取条目时回退到 temp_read/GID。 */
     fun readArchivePage(gid: Long, index: Int): UniFile? = files.withArchive(gid) { location, _, archive ->
         val root = location.rootUri ?: throw java.io.IOException("Download root unavailable")
         val item = location.manifest?.lines()?.getOrNull(index) ?: throw java.io.IOException("Missing page manifest")
@@ -77,9 +79,9 @@ object DownloadStorage {
             ).file
     }
 
-    fun prepare(info: GalleryInfo): UniFile {
+    fun prepare(info: GalleryInfo): UniFile? {
         EhDB.putGalleryMetadata(info)
-        if (isCompletedArchive(info.gid)) return imageDirectory(info.gid) ?: throw java.io.IOException("Read cache unavailable")
+        if (isCompletedArchive(info.gid)) return null
         return (
             files.prepare(
                 info.gid,

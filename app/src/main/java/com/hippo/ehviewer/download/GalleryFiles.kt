@@ -85,6 +85,7 @@ internal class GalleryFiles(
     }
 
     fun imageDirectory(gid: Long): GalleryFile? = load(gid)?.let { location ->
+        if (location.phase == "complete" && location.format == "cbz") return null
         val path = if (location.phase == "complete") location.dirname else location.tempPath
         path?.let { root(location)?.let { root -> resolve(root, it) } }
     }

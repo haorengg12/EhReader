@@ -25,10 +25,13 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.text.TextUtils;
 import android.util.Log;
 
+import com.hippo.ehviewer.dao.SearchHistoryBackup;
 import com.hippo.util.SqlUtils;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 
 public final class SearchDatabase {
     public static final String COLUMN_QUERY = "query";
@@ -37,7 +40,7 @@ public final class SearchDatabase {
     private static final String DATABASE_NAME = "search_database.db";
     private static final String TABLE_SUGGESTIONS = "suggestions";
 
-    private static final int MAX_HISTORY = 100;
+    private static final int MAX_HISTORY = SearchHistoryBackup.LIMIT;
     private static SearchDatabase sInstance;
     private final SQLiteDatabase mDatabase;
 
@@ -83,6 +86,44 @@ public final class SearchDatabase {
             return queryList.toArray(new String[0]);
         } catch (SQLException e) {
             return new String[0];
+        }
+    }
+
+    public Map<String, Long> historySnapshot() {
+        Map<String, Long> history = new LinkedHashMap<>();
+        String sql = "SELECT query, MAX(date) FROM suggestions WHERE query IS NOT NULL AND query <> '' " +
+                "GROUP BY query ORDER BY MAX(date) DESC, MAX(_id) DESC LIMIT " + MAX_HISTORY;
+        try (Cursor cursor = mDatabase.rawQuery(sql, null)) {
+            while (cursor.moveToNext()) {
+                history.put(cursor.getString(0), cursor.getLong(1));
+            }
+        }
+        return history;
+    }
+
+    /** 整批写入保留原时间，失败时回滚，旧备份不触碰现有搜索历史。 */
+    public void mergeHistory(Map<String, Long> imported) {
+        if (imported.isEmpty()) return;
+        mDatabase.beginTransaction();
+        try {
+            Map<String, Long> local = historySnapshot();
+            Map<String, Long> merged = SearchHistoryBackup.merge(local, imported);
+            if (!merged.equals(local)) {
+                for (String query : local.keySet()) {
+                    if (!merged.containsKey(query)) deleteQuery(query);
+                }
+                for (Map.Entry<String, Long> entry : merged.entrySet()) {
+                    if (entry.getValue().equals(local.get(entry.getKey()))) continue;
+                    deleteQuery(entry.getKey());
+                    ContentValues values = new ContentValues();
+                    values.put(COLUMN_QUERY, entry.getKey());
+                    values.put(COLUMN_DATE, entry.getValue());
+                    mDatabase.insertOrThrow(TABLE_SUGGESTIONS, null, values);
+                }
+            }
+            mDatabase.setTransactionSuccessful();
+        } finally {
+            mDatabase.endTransaction();
         }
     }
 

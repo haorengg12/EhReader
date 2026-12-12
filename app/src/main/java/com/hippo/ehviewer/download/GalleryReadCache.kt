@@ -4,7 +4,7 @@ package com.hippo.ehviewer.download
 import java.io.IOException
 import java.io.OutputStream
 
-/** CBZ 阅读图片仅放在其下载根的 temp_read/GID；每个进程首次访问根时先完成清空。 */
+/** 兼容无法映射的 CBZ 及旧的阅读缓存，每个进程首次访问根时先完成清空。 */
 internal class GalleryReadCache(private val openRoot: (String) -> GalleryFile?) {
     private val cleanedRoots = mutableSetOf<String>()
 

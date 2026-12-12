@@ -21,6 +21,32 @@ import org.junit.Test
 
 /** JDBC 只提供 SQLite 引擎与 Android 接口适配；迁移、解析、同步及查询执行生产代码。 */
 class DownloadTagDatabaseTest {
+    @Test
+    fun keywordBackupIsOptionalAndSeparateFromQuickSearch() = Fixture().use { f ->
+        assertTrue(SearchHistoryBackup.read(f.sql).isEmpty())
+        val input = linkedMapOf("中文 ' % _" to 900L, "a b" to 500L)
+        f.transaction { SearchHistoryBackup.write(f.sql, input) }
+        assertEquals(input, SearchHistoryBackup.read(f.sql))
+        assertEquals(0, f.rows("SELECT COUNT(*) FROM QUICK_SEARCH").single().single())
+        val local = mapOf("a b" to 700L, "本机" to 800L)
+        val merged = SearchHistoryBackup.merge(local, SearchHistoryBackup.read(f.sql))
+        assertEquals(listOf("中文 ' % _", "本机", "a b"), merged.keys.toList())
+        assertEquals(700L, merged["a b"])
+        assertEquals(merged, SearchHistoryBackup.merge(merged, input))
+        assertEquals(local, SearchHistoryBackup.merge(local, emptyMap()))
+    }
+
+    @Test
+    fun keywordRestoreKeepsTheNewestHundredAndDoesNotResetTimes() = Fixture().use { f ->
+        val input = (1..100).associate { "key$it" to it.toLong() }
+        f.transaction { SearchHistoryBackup.write(f.sql, input) }
+        val merged = SearchHistoryBackup.merge(mapOf("new" to 120L, "key75" to 60L), SearchHistoryBackup.read(f.sql))
+        assertEquals(100, merged.size)
+        assertEquals(75L, merged["key75"])
+        assertFalse("key1" in merged)
+        assertEquals("new", merged.keys.first())
+    }
+
     private class Fixture(version: Int = 7) : AutoCloseable {
         val connection = DriverManager.getConnection("jdbc:sqlite::memory:")
         val sql: SupportSQLiteDatabase = proxy { name, args ->

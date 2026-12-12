@@ -3,6 +3,7 @@ package com.hippo.ehviewer.download
 
 import com.hippo.ehviewer.dao.DownloadDirname
 import java.io.IOException
+import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -45,6 +46,81 @@ class GalleryFilesTest {
         }
 
         fun reconnect(selected: () -> String? = { "one" }) = files.reconnectImported(12, selected, { _, _ -> false }, {})
+    }
+
+    @Test
+    fun mappedReaderSkipsExtractionForPrefetchAndReopensAfterReplacement() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        var opens = 0
+        var reads = 0
+        var closes = 0
+        val reader = CbzReader(12, f.files) { archive ->
+            opens++
+            object : CbzMapping {
+                override fun read(index: Int, name: String): ByteBuffer {
+                    reads++
+                    val out = java.io.ByteArrayOutputStream()
+                    assertTrue(GalleryArchive.copyPage(archive.openInputStream(), index) { out })
+                    return ByteBuffer.wrap(out.toByteArray())
+                }
+
+                override fun close() {
+                    closes++
+                }
+            }
+        }
+        assertNull(f.files.imageDirectory(12))
+        assertEquals("00000001.jpg", reader.name(0))
+        assertEquals("00000002.png", reader.name(1))
+        assertEquals(0, reads)
+        val original = reader.read(1)!!
+        assertEquals(1, opens)
+        val page = MemoryGalleryFile("refresh").put("page", byteArrayOf(1, 5, 2))
+        reader.refresh {
+            assertEquals(1, closes)
+            f.files.refreshArchivePage(12, 1, "00000002.webp", page) {}
+        }
+        assertEquals("00000002.webp", reader.name(1))
+        assertEquals(ByteBuffer.wrap(page.data), reader.read(1))
+        assertEquals(ByteBuffer.wrap(byteArrayOf(1, 4, 5)), original)
+        assertEquals(2, opens)
+        reader.close()
+        reader.close()
+        assertEquals(2, closes)
+        assertThrows(IllegalStateException::class.java) { reader.read(0) }
+    }
+
+    @Test
+    fun mappedReaderRejectsCorruptionAndAllowsStreamFallbackForUnsupportedStorage() {
+        val f = Fixture()
+        f.start()
+        f.files.finish(12, 2)
+        CbzReader(12, f.files) { null }.use { reader ->
+            assertNull(reader.read(1))
+            assertEquals("00000002.png", reader.name(1))
+            assertThrows(IndexOutOfBoundsException::class.java) { reader.read(2) }
+        }
+        CbzReader(12, f.files) {
+            object : CbzMapping {
+                override fun read(index: Int, name: String): ByteBuffer = ByteBuffer.wrap(byteArrayOf(99))
+                override fun close() {}
+            }
+        }.use { reader -> assertThrows(IllegalStateException::class.java) { reader.read(0) } }
+    }
+
+    @Test
+    fun looseImagesKeepTheirDirectoryAndNeverOpenAnArchive() {
+        val f = Fixture()
+        val temp = f.start(false)
+        assertEquals(temp, f.files.imageDirectory(12))
+        f.files.finish(12, 2)
+        assertEquals(f.target(), f.files.imageDirectory(12))
+        assertNull(f.files.withArchive<Unit>(12) { _, _, _ -> error("Unexpected archive read") })
+        val page = f.target().findFile("00000002.png")!!
+        assertTrue(page.data.contentEquals(byteArrayOf(1, 4, 5)))
+        assertTrue(f.files.verify(f.records.getValue(12)))
     }
 
     @Test
