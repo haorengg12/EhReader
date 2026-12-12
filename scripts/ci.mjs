@@ -44,7 +44,7 @@ export function planCI({ event, eventName, sha, repository, readVersion, isAnces
     assert(isAncestor(result.base, sha), 'Base SHA must be an ancestor of checked source');
     const previous = parseAppVersion(readVersion(result.base));
     result.path = versionPath(previous, current);
-    assert(['save', 'official', 'build'].includes(result.path), 'Third component must be uploaded to a develop-UUID snapshot branch');
+    assert(['save', 'official', 'build'].includes(result.path), 'Unsupported develop version change');
     result.debug = ['official', 'build'].includes(result.path);
     if (eventName === 'workflow_dispatch') {
         const repair = event.inputs?.repair_debug === true || event.inputs?.repair_debug === 'true';
@@ -54,16 +54,50 @@ export function planCI({ event, eventName, sha, repository, readVersion, isAnces
     return result;
 }
 
+/** 只沿 develop 实际 push 追溯同版本修复，手动指定的祖先不能充当升版证据。 */
+export function originalVersionPush(head, {
+    readVersion = sha => parseAppVersion(git('show', `${sha}:app/build.gradle.kts`)),
+    checkAncestor = (base, sha) => git('merge-base', '--is-ancestor', base, sha),
+    readPush = sha => JSON.parse(run('gh', ['api',
+        `repos/${REPOSITORY}/actions/workflows/ci.yml/runs?branch=develop&event=push&head_sha=${sha}&per_page=1`,
+    ])).workflow_runs[0],
+} = {}) {
+    validSha(head);
+    const current = readVersion(head);
+    validateUploadVersion(current);
+    const visited = new Set();
+    let sha = head;
+    while (!visited.has(sha)) {
+        visited.add(sha);
+        const push = readPush(sha);
+        assert(push?.event === 'push' && push.head_branch === 'develop' && push.head_sha === sha &&
+            push.repository?.full_name === REPOSITORY && push.head_repository?.full_name === REPOSITORY &&
+            push.path?.split('@')[0] === '.github/workflows/ci.yml', 'Missing matching develop push');
+        // ci.yml 将 GitHub push 事件中的 before 写进运行标题。
+        const base = /^EhReader push ([a-f0-9]{40})$/.exec(push.display_title)?.[1];
+        validSha(base);
+        checkAncestor(base, sha);
+        const path = versionPath(readVersion(base), current);
+        if (path !== 'save') return { base, sha, path };
+        sha = base;
+    }
+    throw new Error('Invalid develop push history');
+}
+
 function fromEnvironment() {
     const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
     if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') event.ref = process.env.GITHUB_REF;
     const sha = git('rev-parse', 'HEAD');
     const expected = process.env.GITHUB_EVENT_NAME === 'pull_request' ? event.pull_request?.head.sha : process.env.GITHUB_SHA;
     assert.equal(sha, expected, 'Checkout does not match event source');
-    return planCI({ event, eventName: process.env.GITHUB_EVENT_NAME, sha, repository: process.env.GITHUB_REPOSITORY,
+    const result = planCI({ event, eventName: process.env.GITHUB_EVENT_NAME, sha, repository: process.env.GITHUB_REPOSITORY,
         readVersion: ref => git('show', `${ref}:app/build.gradle.kts`),
         isAncestor: (base, head) => { try { git('merge-base', '--is-ancestor', base, head); return true; } catch { return false; } },
     });
+    if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && result.debug) {
+        assert.equal(originalVersionPush(sha).base, result.base, 'Repair must match the original develop push base');
+    }
+    return result;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

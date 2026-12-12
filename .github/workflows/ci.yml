@@ -1,4 +1,5 @@
 name: EhReader CI
+run-name: EhReader ${{ github.event_name }} ${{ github.event.before || inputs.base_sha || github.sha }}
 
 on:
   push:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       repair_debug:
-        description: Revalidate a failed major/minor build at this develop SHA
+        description: Revalidate a failed major/minor/patch build at this develop SHA
         type: boolean
         default: false
       base_sha:
@@ -19,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   quality:
@@ -47,6 +49,8 @@ jobs:
           node --test scripts/*.test.mjs
       - name: Select version path from fixed event SHAs
         id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/ci.mjs plan
 
   debug:

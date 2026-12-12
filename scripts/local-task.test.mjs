@@ -122,6 +122,10 @@ test('隔离模拟 Docker：固定 Debug 参数、核验散列、日志留 temp�
     const state = await runTask({ repo, task: 'docker', files: ['app/X.kt'], executor: fakeDocker(write) });
     assert.equal(state.status, 'needs-manual-validation');
     assert.ok(state.delivery.startsWith(path.join(workspace, 'release')));
+    const deliveryRecord = recordDraft(state);
+    assert.ok(deliveryRecord.includes('`release/' + path.basename(state.delivery) + '/`'));
+    assert.ok(!deliveryRecord.includes(state.delivery));
+    assert.doesNotMatch(deliveryRecord, /\]\([^)]*release\//);
     assert.ok(existsSync(path.join(state.delivery, 'SOURCE.json')));
     assert.ok(!existsSync(path.join(state.delivery, 'docker.log')));
     assert.match(readFileSync(path.join(state.delivery, 'REVIEW.md'), 'utf8'), /needs-manual-validation/);

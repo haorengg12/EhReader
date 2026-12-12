@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, copyFileSync, writeFi
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspectNettleSources } from './native-sources.mjs';
+import { originalVersionPush } from './ci.mjs';
 import { parseAppVersion, validateOfficialVersion, versionPath } from './version-policy.mjs';
 
 export const REPO = 'haorengg12/EhReader';
@@ -37,6 +38,15 @@ export function validateEvent(event, eventName, sha) {
     assert.equal(pr.base.ref, 'master');
     assert.match(pr.merge_commit_sha, /^[a-f0-9]{40}$/);
     assert.equal(sha, pr.merge_commit_sha);
+    validateReleaseHead(pr);
+}
+
+/** PR 正文固定审核时的版本提交，分支更新后旧标记失效。 */
+const releaseMarker = /<!-- ehreader-release ([a-f0-9]{40}) -->/g;
+export function validateReleaseHead(pr) {
+    const matches = [...(pr.body ?? '').matchAll(releaseMarker)];
+    assert.equal(matches.length, 1, 'Expected exactly one release head marker in the PR body');
+    assert.equal(matches[0][1], pr.head.sha, 'Release marker does not match current head SHA');
 }
 
 /** 合并前只接受同仓库 develop → master 的候选提交；此检查不具有发布能力。 */
@@ -52,6 +62,7 @@ export function validateCandidateEvent(event, eventName, sha) {
     assert.equal(pr.base.ref, 'master');
     assert.match(pr.head.sha, /^[a-f0-9]{40}$/);
     assert.equal(sha, pr.head.sha, 'Readiness must check the exact PR head');
+    validateReleaseHead(pr);
 }
 
 /** 候选版本不得复用任何现有 Tag 或已公开版本；只有正式合并事件可以恢复同提交发行。 */
@@ -62,10 +73,10 @@ export function validateCandidateVersion(current, history, sha, tagExists) {
     validateOfficialVersion(current, history);
 }
 
-/** PR 基准及实际合并的第一父提交都必须走第一位路径，不能把第二位当发行。 */
+/** PR 基准及实际合并的第一父提交都必须满足正式发行条件。 */
 export function validateReleaseTransition(previous, current) {
     assert.equal(current.name.split('.').length, 3, 'Official releases require three components');
-    assert.equal(versionPath(previous, current), 'official', 'Only major changes may enter official release');
+    assert.equal(versionPath(previous, current), 'official', 'Only major or minor changes may enter official release');
 }
 
 /** 相同版本仅允许相同提交恢复；新版本必须严格大于已发布序列。 */
@@ -132,6 +143,12 @@ function inspect({ candidate = false } = {}) {
     const existing = all.find(r => r.tag_name === version.tag);
     if (existing) assert(tagExists, 'Existing release without expected tag');
     if (!existing || existing.draft) {
+        const head = event.pull_request.head.sha;
+        if (!candidate) {
+            assert.equal(git('rev-parse', `${sha}^2`), head, 'Merge must include the reviewed develop head');
+            assert.deepEqual(parseVersion(git('show', `${head}:app/build.gradle.kts`)), version, 'Merge changed the release version');
+            assert.equal(originalVersionPush(head).path, 'official', 'Develop push was not a release');
+        }
         const base = candidate ? event.pull_request.base.sha : git('rev-parse', `${sha}^1`);
         assert.match(base || '', /^[a-f0-9]{40}$/, 'Fixed PR or merge-parent base SHA is required');
         git('merge-base', '--is-ancestor', base, sha);
@@ -221,7 +238,7 @@ export function releaseBody(state, template = readFileSync(new URL('../.github/R
     const repoUrl = 'https://github.com/' + REPO;
     const pr = state.event.pull_request;
     const title = (pr.title || '发行合并').replace(/[\\`*_{}[\]()<>#!|]/g, '\\$&').replace(/[\r\n]+/g, ' ');
-    const summary = pr.body?.trim();
+    const summary = pr.body?.replace(releaseMarker, '').trim();
     const values = {
         repository: REPO, tag: state.tag, version: state.name, version_code: state.code,
         download_base: repoUrl + '/releases/download/' + state.tag, sha: state.sha,

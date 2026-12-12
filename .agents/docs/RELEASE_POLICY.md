@@ -1,55 +1,70 @@
 # 版本与发布规范 — V3.1
 
-本文件是版本号、构建分流、签名、Tag 和 Release 的权威来源。2026-11-14 按用户确认更新；授权及原生 Auto-merge 边界见[仓库管理](REPOSITORY_WORKFLOW.md)。本地实现与远端部署分别记录。
+本文件是版本号、构建分流、签名、Tag 和 Release 的权威来源。2026-12-12 更新目标规则。授权及原生 Auto-merge 边界见[仓库管理](REPOSITORY_WORKFLOW.md)，执行前核对[部署与验收状态](#部署与验收状态)。
 
 ## 按版本位置分流（目标规则）
 
-本次发行例外（2026-11-22 用户批准）：从 1.8.15（10815）升级至 1.9.0（10823）走正式发行流程。develop 构建、master PR 门禁、正式签名与附件校验均按第一位路径执行，其他版本继续按下表分流。
+历史发行例外（2026-11-22 用户批准）：从 1.8.15（10815）升级至 1.9.0（10823）走正式发行流程。develop 构建、master PR 门禁、正式签名与附件校验均按第一位路径执行。
 
-逻辑版本为“一.二.三.四”，省略第四位等同 0，正式发布及远端源码只使用三段。第四位为正数时仅用于本地 Debug。比较数字，优先级一 > 二 > 三 > 四；取从左侧首个不同位，该位必须提高，右侧可保留、提高或降低，只执行最高优先级路径。例如 1.8.15.2 → 2.9.16.3 只执行第一位逻辑，但上传前仍须准备合法三段版本。禁止前导零、负数、版本回退或只改安装编号。
+先确定本次操作。交付本地测试包按第四位处理，明确要求推送远端临时分支按[独立源码快照](#独立源码快照)处理。向 `develop` 上传时，将目标三段版本与推送前固定的 `origin/develop` 逐段按数字比较。省略第四位等同 0，最左侧不同位必须提高，右侧可重置。禁止前导零、负数、版本回退或只改安装编号。
 
 | 最高变化位 | 上传目标 | 后续动作 |
 | --- | --- | --- |
-| 第一位 | develop | 确认版本且明确要求上传后，助手核对授权和固定 SHA，创建同仓库 develop → master PR 并开启原生 Auto-merge（Merge commit）；GitHub 等待同 SHA develop 构建及全部必需检查通过后合并，随后固定 merge SHA 正式签名、Tag 和 Release；无需二次合并确认 |
-| 第二位 | develop | 基础验证及完整架构 Debug 构建；只汇报流水线结果和附件，不创建 PR、Tag 或 Release，不合并 master |
-| 第三位 | develop-六位UUID | 只保存源码到新的临时分支，例如 develop-a1b2c3；不运行任何远端 CI，不创建 PR、Tag/Release，不自动合并或删除分支 |
-| 第四位 | 不上传 | 在本地 develop 保存，按要求生成 ARM64 Debug；不触发远端 CI，不创建 Tag/Release |
-| 不升版 | 获准后 develop | 三段版本可仅保存并运行基础验证；四段版本始终仅本地；不创建 Tag/Release，不自动合并 |
+| 第一位、第二位 | develop | 确认最终版本且明确授权本次上传后，助手创建同仓库 develop → master PR 并开启原生 Auto-merge。GitHub 等待同 SHA 的完整 Debug 构建及全部必需检查通过后以 Merge commit 合并，随后基于实际合并提交正式构建、签名、打 Tag 和发布，无需二次合并确认 |
+| 第三位 | develop | 运行基础检查及完整架构 Debug 构建，汇报结果和附件后结束 |
+| 第四位 | 本地 develop | 新交付默认自动加 1，按要求生成 ARM64 Debug，交付后结束 |
+| 不升版 | 获准后 develop | 同一三段版本且安装编号相同，仅运行基础检查。发行修复另按下文核验原始基准 |
+
+### 独立源码快照
+
+- 仅当用户明确要求推送远端临时分支时，固定本次指定的提交 SHA，核对将上传的内容。用 `node scripts/upload-plan.mjs --snapshot <完整SHA>` 生成只读计划，保留该提交的三段或四段版本号。快照只保存源码，不打包、不占用测试序号、不改变 `develop` 的升版基准。
+- 使用新的 `develop-六位UUID` 分支，例如 `develop-a1b2c3`。后缀取 UUID 去连字符后的前六个小写十六进制字符。推送仅创建该分支引用，不附带任何 Tag。重名重新生成，不覆盖已有分支。推送后核对远端完整 SHA，报告分支名与提交。结果不明时先查原分支和 SHA。
+- 快照不运行远端 CI，不创建 PR、Tag 或 Release，不自动合并或删除。后续要求上传到 `develop` 时，重新核对该次授权、三段版本和最新远端基准。
 
 ### 基础验证与打包分离（P1-13）
 
-仅 develop push、目标 develop/master 的 PR 和明确的 develop 手动入口运行 Basic quality，包含编码、文档、Node 测试和事件/版本门禁。第一、二位 develop push 运行 Development Debug：Spotless、适用测试、lintDebug、完整架构打包、APK 和原生源码验证。PR 不重复构建；master PR 的 Release readiness 同时执行版本/签名只读预检并等待同 SHA develop 构建成功。正式包始终在合并后重建，不复用 Debug 包。
+Basic quality 在 develop 推送、目标为 develop 或 master 的 PR 和明确的 develop 手动入口运行，包含编码、文档、Node 测试和事件及版本门禁。前三位升版推送到 develop 时，Development Debug 执行 Spotless、适用测试、lintDebug、完整架构打包、APK 和原生源码验证。PR 复用同 SHA 的构建证明，Release readiness 还要检查发行资格、版本和签名。合并后重新构建正式包。
 
-临时 develop-六位UUID 分支不匹配 push 触发器；手动 CI 也只允许 develop。旧 brody 分支仅保留 Git 历史，不再配置 CI 兼容入口，不迁移或删除。Tag push 不触发构建。手动 repair_debug=true 只修复第一、二位构建，必须提供原始升版前 base_sha；手动入口不自动创建 PR 或发行。
+临时 develop-六位UUID 分支不匹配 push 触发器；手动 CI 也只允许 develop。旧 brody 分支仅保留 Git 历史，不再配置 CI 兼容入口，不迁移或删除。Tag push 不触发构建。手动 repair_debug=true 只修复第一、二、三位构建，必须核对原始升版前 base_sha 和对应推送记录；手动入口不自动创建 PR 或发行。
 
 ### 比较基准与合法性
 
-- 上传分流固定本次上传前最新 origin/develop 完整 SHA 和已审阅的本地提交 SHA；develop push 复核事件 before/after 及祖先关系。临时分支也使用该 origin/develop 基准，并将计划保存到工作区 temp。最新 Tag、最新 Release 和本地上一提交均不能替代上传基准。
-- 本地 ARM64 Debug 测试包以当前 `app/build.gradle.kts` 中 `versionName` 的前三段为基线，第四段为本地测试序号。用户要求交付新测试包且未指定版本时，助手按工作区 `release/` 下的成功交付记录核对同一基线的最高序号，记录不全时结合验收记录与版本提交历史确认。首包从 `.1` 开始，后续按已成功交付的最高第四段自动加 1，例如 `1.9.0.9` → `1.9.0.10`。仅用于验证的构建不占用序号。第四段达到 `99` 后，须先确认更高的三段基线，再从 `.1` 开始。同一版本、同一 SHA 的失败重跑沿用原编号。APK 内的 `versionName` 使用完整四段，`versionCode` 按[安装编号规则](#安装编号规则)计算。
-- 远端已有旧四段版本可作为历史比较基准，但新的远端源码必须三段。
-- 第四位在上传前归零并省略，不能推送后才修改本地文件。须明确提升前三位中的适用部分，例如 1.8.15.2 → 1.8.16；仅删成 1.8.15 是降版，拒绝上传。若本地同时改变多位，可本地保留第四位，但上传前仍须准备合法且递增的三段版本。
-- 使用 node scripts/upload-plan.mjs --base 完整SHA 生成只读计划，包含基准、源码 SHA、版本、安装编号和目标分支；入口不授予或执行推送。先 fetch 再复核计划，推送前再次核对远端未变化。第三位分支后缀为 UUID 去连字符后的前六个小写十六进制字符；撞名则重新生成，不能覆盖旧分支。临时分支未合入 develop，下一次仍与最新远端 develop 比较，不改变规则基准。
-- 第一位采用 GitHub 原生 Auto-merge：助手用现有用户身份创建 PR 并开启 Merge commit 自动合并；不往仓库存放新增 App/PAT，不使用工作流 GITHUB_TOKEN 创建或合并 PR。固定已审阅源 SHA、版本和上传范围，开启时核对 head；原生合并等待门禁，可在助手离线后继续。追加提交后重新审阅授权及版本，不能把开启时的 SHA 匹配当作后续永久锁定。
-- 正式版本还须第一位高于最高公开正式 Release，versionName 与 versionCode 均严格递增。PR 预检相对固定 master 基准也必须是第一位升版；合并后复核实际 merge SHA 的第一父提交。历史补丁正式版和开发 Tag 保持原状，不追溯改名或删除。
+- 推送到 develop 前先 fetch，读取最新 origin/develop、origin/master 和最高公开正式 Release，按各段数字比较并列出远端最高版本。临时快照不参与。以推送前的 origin/develop 判断本次变化位，以 master 和公开正式版校验发行资格。核对历史安装编号时读取当时的实际值。
+- 固定远端基准和已审阅的本地提交完整 SHA，核对祖先关系、全部待推送内容及上传计划。远端变化时重新比较，实际 push 用 before/after 复核。
+- 本地 ARM64 Debug 测试包以当前 `app/build.gradle.kts` 中 `versionName` 的前三段为基线，第四段为本地测试序号。用户要求交付新测试包且未指定版本时，助手按工作区 `release/` 下的成功交付记录核对同一基线的最高序号，记录不全时结合验收记录与版本提交历史确认。首包从 `.1` 开始，后续按已成功交付的最高第四段自动加 1，例如 `1.9.0.9` → `1.9.0.10`。仅用于验证的构建不占用序号。`.99` 是最后一个合法序号。再次递增会越界时，立即中止本次升版和打包，报告原因，不进位、不询问改升其他段。同一版本、同一 SHA 的失败重跑沿用原编号。APK 内的 `versionName` 使用完整四段，`versionCode` 按[安装编号规则](#安装编号规则)计算。
+- 远端历史四段版本可作比较基准。新推送到 develop 的目标提交、master 合并版本和正式发行使用三段。临时分支允许保存原始四段源码。
+- 从本地测试版转到 develop 时，准备高于已交付测试版的合法三段版本。例如 `1.9.0.11` 可升至 `1.9.1` 或 `1.10.0`，直接删去 `.11` 会使安装编号回退。
+- 推送前使用 `node scripts/upload-plan.mjs --base <origin/develop完整SHA> --highest-release <最高正式版Tag> --expected <预期变化位>` 核对计划。先查询公开正式版并取回对应 Tag，排除草稿、预发布和临时分支。预期变化位取 1、2、3，普通保存取 0。命令只读本地已同步的引用，输出基准 SHA、源码 SHA、版本、安装编号、远端最高版本和分流结果。`requiresConfirmation` 为真时按下文核对本次确认，不能把默认选项当作用户答复。
+- 第一、二位采用 GitHub 原生 Auto-merge：助手用现有用户身份创建 PR 并开启 Merge commit 自动合并；不往仓库存放新增 App/PAT，不使用工作流 GITHUB_TOKEN 创建或合并 PR。固定已审阅源 SHA、版本和上传范围，开启时核对 head；原生合并等待门禁，可在助手离线后继续。追加提交后重新审阅授权及版本，不能把开启时的 SHA 匹配当作后续永久锁定。
+- 正式版本的前两段按数字依次比较，须高于最高公开正式版和 PR 的 master 基准。例如 `1.9.9 → 1.10.0`、`1.99.9 → 2.0.0` 均可进入发行。版本和安装编号须递增，Tag 须可用。合并后复核实际 merge SHA 的第一父提交。
+- 第一、二位获准发布后，创建 PR 时在正文中单独放一行上传计划的 `releaseMarker`，例如 `<!-- ehreader-release 0123456789abcdef0123456789abcdef01234567 -->`，实际值使用 PR head 的完整 SHA。它只绑定已核对的提交，不授予发布权限。追加修复提交时先关闭 Auto-merge，重新核准后将标记替换为新的 head SHA，再跑门禁。合并前后均要求唯一标记与 PR head 一致，合并后还复核第二父提交。发布说明移除该标记。
+
+### 跨版本确认
+
+1. 在准备升版前记录本地起始版本。对于推 develop 的合法三段目标，分别判断从本地起始版本和从远端 develop 到目标版本的最左变化位。以用户明确指定的升版位为预期，未指定时采用本地比较结果。远端比较结果与预期不同，或远端最高版本与 develop 对应的升版路径冲突时，触发一次跨版本确认。相同版本的普通保存和已核准的同次失败重试按各自规则执行。
+2. 在改版、推送前列出本地起点、远端基准、最高版本、目标版本及实际后果。默认选项为“按远端正常规则执行”，写明具体升版位和是否正式发布，另提供中止选项。收到明确答复后继续，预选本身不构成授权。对相同输入只问一次，已明确的推送授权继续有效。版本回退、编号越界或发行门禁失败不能通过确认放行。
+3. 例如本地 `1.10.0.5` 准备升至 `1.10.1`，按本地是第三位，远端 develop 为 `1.9.0` 时按第二位处理。默认选项为“按第二位升版，获准推送后进入正式发布流程”。若推送前基准或目标变化，重新计算，原答复仅适用于已确认的范围。
 
 ### 开发 Tag、失败与重复事件
 
-2026-11-14 起停止新建开发 Tag。第二、三、四位及不升版均不能创建 Tag；现存 Tag 不移动、不覆盖。CI 仅为第一位正式发行创建 v 加三段版本号。
+仅第一、二位正式发行创建 `v` 加三段版本号的 Tag。第三位、第四位、普通保存和独立快照均不创建 Tag。保留历史 Tag。
 
 同一 SHA 的临时失败可按现有恢复规则重跑；源码修复产生新 SHA 后须重新验证，并明确原始升版基准，不能因同版本而静默跳过构建。修复后的自动合并必须覆盖重新核验的最终内容和权限。正式 Tag/Release 恢复规则见下文。
 
 ### 部署与验收状态
 
-2026-11-14 现行本地版本为 1.8.16 / 10818，第三位快照已推送 develop-25f826，源 SHA dde7a14ff8b3e241e5c23a28260404b3f65f6b40；远端 develop 未变化，对该 SHA 查询到 0 个 Actions 运行，未创建 PR/Tag/Release。证据见工作区 [快照验证](../../../temp/2026-11-14-upload-1.8.16/remote-verification.json)。此前 1.8.15.2 / 10817 是历史本地测试版，不再是当前配置。
+**2026-12-12 本地脚本与工作流已更新，远端待部署验证。** [版本判断](../../scripts/version-policy.mjs)和[上传计划](../../scripts/upload-plan.mjs)区分正式发布、开发构建、本地测试和独立快照。[开发 CI](../../scripts/ci.mjs)、[构建证明](../../scripts/development-build-gate.mjs)和[正式发行](../../scripts/release.mjs)共同核对实际升版位与提交。以下为历史记录。
+
+2026-11-14 当时本地版本为 1.8.16 / 10818，第三位快照已推送 develop-25f826，源 SHA dde7a14ff8b3e241e5c23a28260404b3f65f6b40；远端 develop 未变化，对该 SHA 查询到 0 个 Actions 运行，未创建 PR/Tag/Release。证据见工作区 [快照验证](../../../temp/2026-11-14-upload-1.8.16/remote-verification.json)。此前 1.8.15.2 / 10817 是历史本地测试版，不再是当前配置。
 
 远端只读核查：Allow auto-merge、Merge commit 已开启；master 必需检查已为 GitHub Actions 的 Basic quality 和 Release readiness，strict/enforce_admins 均为 true，必需 Review 人数为 0。旧 build / Release build 迁移待办已完成，不再写成尚待迁移。保护现状仍须在每次部署/开启自动合并前核实。
 
-本次为 Release readiness 增加同 SHA 构建证明门禁，本地实现不代表远端已部署。本次仅本地提交，不推送、不创建发行 PR；此新门禁尚待获准上传后的实机验证。正式发布流程须按第一位版本路径合入 master 生效；Auto-merge 开关已开启不等于脚本已部署或正式发布验收通过。
+2026-11-14 的记录显示，当时第一位正式发布流程新增了同 SHA 构建证明门禁，完成了本地适配，远端实测待确认。
 
 ### 原生 Auto-merge 与构建证明
 
-- 助手确认本次第一位上传授权、最终版本和全部待上传内容后创建 PR，可在 develop 构建等待期间开启 Auto-merge。使用当前用户或已有本地账号认证，例如 gh pr merge PR编号 --repo haorengg12/EhReader --auto --merge --match-head-commit 完整SHA；不使用 --admin，不新增仓库凭据。开启前核对 PR 状态、同仓库 develop → master、完整 head SHA、Merge commit 许可及实际保护。
-- 原生 Auto-merge 只等待服务端必需检查，不会自动创建 PR、自动计算版本数字，也不替助手审阅变更。只开启仓库开关不会让每个 PR 自动合并；每个符合第一位路径的 PR 都要由助手或用户开启。
+- 助手确认本次第一位或第二位上传授权、最终版本和全部待上传内容后创建 PR，可在 develop 构建等待期间开启 Auto-merge。使用当前用户或已有本地账号认证，例如 gh pr merge PR编号 --repo haorengg12/EhReader --auto --merge --match-head-commit 完整SHA；不使用 --admin，不新增仓库凭据。开启前核对 PR 状态、同仓库 develop → master、完整 head SHA、Merge commit 许可及实际保护。
+- 原生 Auto-merge 只等待服务端必需检查，不会自动创建 PR、自动计算版本数字，也不替助手审阅变更。只开启仓库开关不会让每个 PR 自动合并；每个符合发行路径的 PR 都要由助手或用户开启。
 - 已有必需检查 Release readiness 保持原名，仅增加 actions:read 与 pull-requests:read 查询权限；版本、签名、Tag 预检成功后，scripts/development-build-gate.mjs 最多等待 30 分钟。只查询本仓库 ci.yml、develop、精确 PR head SHA 的最新 push 或 workflow_dispatch 运行，并查询该运行最新 attempt 的 jobs；整体运行、Basic quality 和 Development Debug 必须均真实成功，不能用 PR 构建、其他 SHA 或 skipped 结果代替。
 - 没有运行或排队/构建未完成时保持检查进行中；最新运行失败、取消或跳过打包时失败，不回退旧成功。超时仍阻止合并，原构建成功后可重跑原 PR 的 readiness；同 SHA 手动修复必须满足原始 base_sha 门禁且真实运行 Debug。只重跑失败 jobs 若导致最新 attempt 缺少必需任务，须重跑全部 jobs，不能拿旧 attempt 拼装通过。读取证据后复查 run attempt、最新运行及 PR head/base，变化则重新等待或失败。
 - PR 检查按 PR 编号互斥并取消旧运行；PR 追加提交后使用新 SHA 重新检查。master 更新且严格同步要求阻止合并时，先同步分支、重验范围和新 SHA；若普通同版本 push 跳过 Debug，使用明确原始基准的手动修复入口重建该新 SHA，不复用旧 SHA 构建。
@@ -58,13 +73,15 @@
 
 ### 发布边界
 
-只有同仓库 develop → master 的已合并 PR 事件可正式发行。第一位已确认并明确要求上传时，依据用户授权由助手创建 PR 并开启原生 Auto-merge，由 GitHub 在全部门禁满足后以 Merge commit 合并，不再单独索要具体合并批准；第二、三、四位不会自动进入该路径。正式发布仍固定实际 merge SHA，不接受直接 push master、Tag push 或手动发布。
+只有同仓库 develop → master 的已合并 PR 事件可正式发行。第一、二位均须确认最终版本并明确要求上传。直接推送 master、推 Tag 和手动构建都不能触发发布。
+
+发行资格须对应本次获准的版本、原始 develop 推送基准和当前 PR head SHA。PR 预检和合并后发行都要核对。第三位也会构建成功，仅凭 Debug 成功或相对 master 的版本差异无法证明发行资格。发行 PR 等待期间，追加提交前先关闭 Auto-merge，复核新提交的用途、授权和构建。手动修复只能补构建证明，不能用任意旧基准改变上传路径。
 
 ## 版本的唯一来源
 
-- `app/build.gradle.kts` 中的 `versionName` 是升版时唯一需要维护的版本值，`versionCode` 由[安装编号规则](#安装编号规则)动态计算。逻辑版本分四段，远端源码使用三段，本地 Debug 可使用正数第四段，第四段为 0 时省略。
+- `app/build.gradle.kts` 中的 `versionName` 是升版时唯一需要维护的版本值，`versionCode` 由[安装编号规则](#安装编号规则)动态计算。逻辑版本分四段，develop 上传目标和正式版使用三段，本地 Debug 可使用正数第四段，源码快照保留原版本，第四段为 0 时省略。
 - 普通维护保留版本。交付本地测试包时按[比较基准与合法性](#比较基准与合法性)准备版本。上传目标版本不明确时只问缺少的信息。最终版本确认、测试安排和上传授权沿用[开发流程](DEVELOPMENT_FLOW.md)；不能从沉默、构建成功或普通本地提交推断发布许可。
-- Release readiness 仅接受同仓库 develop → master 的精确 PR head，核对三段版本、第一位提升、未用 Tag、严格递增安装编号及四项签名配置；等待同 SHA 的 develop 构建成功，但不重复构建、不创建 Tag 或 Release。合并后完整正式构建、签名和资产校验仍须通过。
+- Release readiness 仅接受同仓库 develop → master 的精确 PR head，核对三段版本、第一或第二位提升、该提交的发行资格、未用 Tag、严格递增安装编号及四项签名配置；等待同 SHA 的 develop 构建成功，但不重复构建、不创建 Tag 或 Release。合并后完整正式构建、签名和资产校验仍须通过。
 
 ### 安装编号规则
 
@@ -82,7 +99,7 @@
 
 ## CI/CD 必须执行的阶段
 
-1. 核对仓库、pull_request closed + merged=true 事件、head=develop、base=master 和来源仓库，固定实际合并 SHA；验证三段版本格式、第一位升版、递增关系及 Tag 是否已被使用。第二、三位开发版本和四段测试版本不得正式发行。
+1. 核对仓库、pull_request closed + merged=true 事件、head=develop、base=master 和来源仓库，固定实际合并 SHA；验证三段版本格式、第一或第二位升版、已核准的 PR head SHA、递增关系及 Tag 是否已被使用。第三位开发版本和四段测试版本不得正式发行。
 2. 对该提交执行格式检查、Release lint、适用测试和正式构建。必须显式运行 lintRelease；assembleRelease 成功不等于 lint 成功。
 3. 使用受保护的正式签名凭据；与 v0.1.0 相同的 EhReader 独立签名证书保持更新兼容。凭据缺失、证书不符时失败，不回退到 debug 签名，不把 unsigned 当正式包。私钥及密码不进入仓库、日志、缓存或附件。
 4. 验证包名 com.haorengg12.ehreader、版本、ABI 清单、签名、对齐及来源 SHA。产物必须来自本次固定 SHA 的 CI 构建，不混入本地文件或其他运行附件。
@@ -101,7 +118,7 @@
 ## 失败恢复
 
 - 网络、下载、上传等临时故障：按同一来源 SHA、版本和流水线重试，恢复已有草稿，不新建版本。
-- 源码、工作流或版本配置需要修复：从 develop 产生新提交，重新验证并按第一位上传授权边界核对后合入 master。若原 Tag 已存在则不得把它移动到修复提交，应准备新的合法版本；若尚未创建 Tag 且版本未公开，可在审查后沿用未发布版本。
+- 源码、工作流或版本配置需要修复：从 develop 产生新提交，重新验证并按正式发行授权边界核对后合入 master。若原 Tag 已存在则不得把它移动到修复提交，应准备新的合法版本；若尚未创建 Tag 且版本未公开，可在审查后沿用未发布版本。
 - 既有公开 Tag/Release 不因新规范而删除、覆盖或补发。废弃草稿、删除标签或回滚公开版本须单独明确授权。
 
 ## 参考与差异
@@ -112,7 +129,7 @@
 
 以下描述本地实现；远端部署及验收仍按上文分别核实。
 
-- `.github/workflows/ci.yml`：只读基础验证；第一、二位升版运行 Debug 构建，没有开发 Tag 写入任务。
+- `.github/workflows/ci.yml` 在 develop 前三位升版时运行 Debug 构建。推送运行标题记录事件的 `before`，补构建标题记录 `base_sha`。同版本修复沿同仓库、同分支、同 SHA 的实际推送逐次回查到首次升版。缺少记录或基准不匹配时中止，不能自选更早的提交把第三位构建变成正式发布。
 - `.github/workflows/release-readiness.yml`：仅目标 master 的 PR 运行 `Release readiness`，在合并前核对版本、签名配置及同 SHA develop 构建证明。独立工作流避免 develop push 上的 skipped 同名检查干扰必需检查结果。
 - `.github/workflows/releases.yml`：仅已合并 PR 事件，核对同仓库 develop 来源、master 目标；固定 merge_commit_sha。直接 push master、手动触发、push Tag 不发布。GitHub 的已合并 PR 事件用于区分真正合并与普通推送。
 - `scripts/release.mjs`：合并前只读 readiness、合并后版本/事件门禁、包校验、源码附件、Release 草稿和远端附件散列核验。`scripts/release.test.mjs` 验证误触发和版本冲突边界。`scripts/native-sources.mjs` 从每个 ABI 的 CMakeCache 找到隔离的 Nettle 源码，比较实际源码散列后打包，禁止回退到共享旧目录。

@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { REPO, validateCandidateEvent } from './release.mjs';
+import { originalVersionPush } from './ci.mjs';
 
 const workflow = '.github/workflows/ci.yml';
 
@@ -43,7 +44,7 @@ export function validateLivePR(pr, event) {
 }
 
 /** 只读轮询；最新运行或最新尝试失败不会回退复用旧成功，超时仍阻止合并。 */
-export async function waitForDevelopmentBuild({ event, api, sleep = setTimeout, now = Date.now,
+export async function waitForDevelopmentBuild({ event, api, readPush = originalVersionPush, sleep = setTimeout, now = Date.now,
     timeoutMs = 30 * 60 * 1000, intervalMs = 15000, report = console.log }) {
     const sha = event.pull_request.head.sha;
     validateCandidateEvent(event, 'pull_request', sha);
@@ -59,6 +60,13 @@ export async function waitForDevelopmentBuild({ event, api, sleep = setTimeout, 
             const status = inspectDevelopmentRun(run, jobs, sha);
             report(`Development build ${run.id} attempt ${run.run_attempt}: ${status}`);
             if (status === 'success') {
+                const original = readPush(sha);
+                assert.equal(original.path, 'official', 'A patch build cannot authorize an official release');
+                if (run.event === 'workflow_dispatch') {
+                    assert.equal(run.display_title, `EhReader workflow_dispatch ${original.base}`, 'Repair base mismatch');
+                } else {
+                    assert.equal(original.sha, sha, 'A same-version fix requires a verified repair build');
+                }
                 // 证据读取过程中重跑或新运行开始时重新等待，禁止沿用先前状态。
                 const current = await api(`actions/runs/${run.id}`);
                 if (current.run_attempt !== run.run_attempt || current.status !== 'completed' || current.conclusion !== 'success') {

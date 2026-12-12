@@ -34,38 +34,34 @@ export function compareVersions(a, b) {
     return 0;
 }
 
-// 仅对已批准的这一对发行版本及安装编号启用正式发布。
-function approvedRelease190(previous, current) {
-    return previous.name === '1.8.15' && previous.code === 10815
-        && current.name === '1.9.0' && current.code === 10823;
-}
-
-/** 从左侧首个不同位选择路径，含 1.9.0 的单次发行授权。 */
-export function versionPath(previous, current) {
+/** 返回从左到右首个变化位，0 表示版本相同。 */
+export function changedComponent(previous, current) {
     const before = previous.name.split('.').map(Number);
     const after = current.name.split('.').map(Number);
+    return [0, 1, 2, 3].findIndex(i => (before[i] ?? 0) !== (after[i] ?? 0)) + 1;
+}
+
+/** 源码快照由用户单独指定，与版本分流无关。 */
+export function versionPath(previous, current) {
     if (previous.name === current.name) {
         assert.equal(current.code, previous.code, 'Changing only versionCode is not a version path');
         return 'save';
     }
     assert(compareVersions(current.name, previous.name) > 0, 'Version downgrade or equivalent spelling is forbidden');
-    const index = after.findIndex((value, i) => value !== (before[i] ?? 0));
     assert(current.code > previous.code, 'New package versionCode must increase');
-    if (approvedRelease190(previous, current)) return 'official';
-    return ['official', 'build', 'snapshot', 'testing'][index];
+    return ['save', 'official', 'official', 'build', 'testing'][changedComponent(previous, current)];
 }
 
-/** 上传前禁止第四位；本地测试结束须先准备递增的三段版本和安装编号。 */
+/** develop 及其 PR 只接受三段版本。 */
 export function validateUploadVersion(current) {
-    assert.equal(current.name.split('.').length, 3, 'Fourth component is local only; raise a three-component version before upload');
+    assert.equal(current.name.split('.').length, 3, 'develop requires three components; use an explicit snapshot for test source');
 }
 
-/** 正式发行相对最高公开正式版本必须提高第一位；历史版本保持原状。 */
+/** 正式发行相对最高公开正式版本须提高第一或第二位。 */
 export function validateOfficialVersion(current, history) {
     assert.equal(current.name.split('.').length, 3, 'Official releases require three components');
     const formal = history.filter(old => old.formal !== false && old.tag !== current.tag);
     if (!formal.length) return;
     const highest = formal.reduce((a, b) => compareVersions(a.name, b.name) > 0 ? a : b);
-    if (approvedRelease190(highest, current)) return;
-    assert(Number(current.name.split('.')[0]) > Number(highest.name.split('.')[0]), 'Official release must raise the major component');
+    assert.equal(versionPath(highest, current), 'official', 'Official release must raise the major or minor component');
 }
