@@ -9,7 +9,7 @@ description: 在 EhReader 明确要求本地 Docker 打包、生成测试 APK �
 
 ## 确定本次输入
 
-核对分支、SHA、工作区未提交状态及版本意向；按变更选择检查。准备最终版本后再打包。默认本地仅 ARM64 Debug；Release、全架构和正式密钥按[发布边界](../../docs/RELEASE_POLICY.md#发布边界)另行判断授权，不能因入口提供 ReleaseAll 就使用它代替 ARM64 Release。
+核对分支、SHA、工作区未提交状态及版本意向；按变更选择检查。交付本地新测试包且未指定版本时，助手先按[版本准备规则](../../docs/DEVELOPMENT_FLOW.md#版本准备第-2-阶段)自动递增第四段，再记录输入。仅核验产物或同次失败重试不递增。默认本地仅 ARM64 Debug；Release、全架构和正式密钥按[发布边界](../../docs/RELEASE_POLICY.md#发布边界)另行判断授权，不能因入口提供 ReleaseAll 就使用它代替 ARM64 Release。
 
 执行前读[当前能力与缺项](references/current-capabilities.md)，检查工作区 `build-tools/ehreader-docker` 是否存在并审阅本次实际使用的脚本；独立克隆没有这些文件时报告缺失，不根据路径示例自行下载或重建工具链。确认 Docker daemon、现有镜像和固定工作卷无并发占用，保存实际镜像 ID 与工具版本。不要为查版本触发镜像拉取或升级。
 

@@ -38,7 +38,7 @@
 4. 使用现有 Docker 构建入口，源码只读挂载后复制到容器的 `/workspace/ehreader` 编译；SDK 使用镜像内的 Linux 路径，不再为本地打包创建 R 盘映射或直接在 Windows 源码目录编译。
 5. 环境安装、移动工作区或改变系统配置有实质影响时先说明并获取必要许可；不因环境问题静默修改项目工具链。
 
-本地开发阶段先按[版本准备](DEVELOPMENT_FLOW.md#版本准备第-2-阶段)应用默认策略：普通改动及必要编译默认不升版，不为此等待答复；用户要求交付测试包但未明确版本时，先确认版本。完成所需修改后再检查最终状态、准备材料，用[最终审核单](DEVELOPMENT_FLOW.md#最终审核单)同时说明测试安排与提交推送权限，只补齐缺项。仅交付本地结果时不增加上传问答；第一位按已确认版本与上传条件由助手开启原生 Auto-merge，GitHub 等待门禁后合并，不再二次询问。
+本地开发阶段先按[版本准备](DEVELOPMENT_FLOW.md#版本准备第-2-阶段)应用默认策略。普通改动及验证构建保留版本。用户要求交付本地测试包且未指定版本时，助手在构建前自动递增第四段。完成所需修改后再检查最终状态、准备材料，用[最终审核单](DEVELOPMENT_FLOW.md#最终审核单)同时说明测试安排与提交推送权限，只补齐缺项。仅交付本地结果时不增加上传问答；第一位按已确认版本与上传条件由助手开启原生 Auto-merge，GitHub 等待门禁后合并，不再二次询问。
 
 ## 按变更选择验证
 
@@ -73,7 +73,7 @@ $output = Join-Path (Split-Path $repo -Parent) 'temp/docker-build'
 
 ## 本地任务调度入口
 
-`scripts/local-task.mjs` 只调度本地检查、现有 ARM64 Debug 构建及材料整理；在提交推送前停下，不代替人工测试，不修改版本，不操作 Git 提交、远端、CI 或发行。首次必须显式列出本次文件，不能将工作区所有未提交改动自动视为本任务；默认不升版，明确交付新测试包时仍先按开发流程确认版本。
+`scripts/local-task.mjs` 只调度本地检查、现有 ARM64 Debug 构建及材料整理；在提交推送前停下，不代替人工测试，不修改版本，不操作 Git 提交、远端、CI 或发行。首次必须显式列出本次文件，不能将工作区所有未提交改动自动视为本任务；交付本地新测试包时，助手先按[版本准备规则](DEVELOPMENT_FLOW.md#版本准备第-2-阶段)更新版本，再将 `app/build.gradle.kts` 纳入本次范围。
 
 ```powershell
 node scripts/local-task.mjs run --task my-task --files scripts/example.mjs .agents/docs/LOCAL_DEVELOPMENT.md

@@ -13,7 +13,7 @@
 - 每次数据库表关系或结构改变，按[数据库文档同步规则](.agents/docs/CODING_STANDARDS.md#数据库文档同步)在同一次修改中更新相关文档与 schema。
 - 工作区目录按[本地开发规范](.agents/docs/LOCAL_DEVELOPMENT.md#工作区目录约定)管理：规范在仓库内 `.agents/docs`，本地 arm64-v8a 产物放工作区 `release`，临时文件放 `temp`，废弃文件或目录回收到 `trash`；两个根目录 AGENTS.md 保留为入口。临时日志、排查记录等按[临时文件规则](.agents/docs/DEVELOPMENT_FLOW.md#临时文件存放)管理。
 - 版本默认策略、审核单和失败恢复按[开发流程](.agents/docs/DEVELOPMENT_FLOW.md)；每次代码修改完成并通过必要检查后，按[本地提交约定](.agents/docs/REPOSITORY_WORKFLOW.md#本地代码提交约定2026-11-10)在 develop 做一次本地 Git 提交，不创建 Tag、不自动推送。上传需相应授权，第一位路径按条件授权由助手创建 PR 并开启 GitHub 原生 Auto-merge；实质变更重新核验受影响结果，不沿用旧包验收、不强推。
-- 第四位版本号仅本地 Debug（如 1.8.15.1），保存在本地 develop；上传须准备递增三段版本，不创建测试 Tag 或 Release。
+- 用户要求交付本地新测试包且未指定版本时，助手按[版本准备规则](.agents/docs/DEVELOPMENT_FLOW.md#版本准备第-2-阶段)自动递增第四段，无需再问。普通验证构建不升版。第四位仅用于本地 Debug，保存在本地 develop；上传须准备递增三段版本，不创建测试 Tag 或 Release。
 - 版本算法、基础验证/打包分流及部署状态只在[发布规范](.agents/docs/RELEASE_POLICY.md)维护。第一位版本确认且明确要求上传后，助手创建 PR 并开启原生 Auto-merge，由 GitHub 等待同 SHA develop 构建及门禁后 Merge commit 合并，无需二次确认；第二位只构建汇报，第三位仅临时分支保存；仅本仓库 develop → master 的已合并 PR 事件可正式发行。
 - 版本、签名或发布条件不满足时失败停止；不得用调试签名冒充正式包，不改写既有 Tag。
 - 保留 GPL、上游版权和 Git 历史。旧仓库 haorengg12/EhViewer 不在写入范围。
