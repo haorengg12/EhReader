@@ -277,7 +277,15 @@ class EhApplication :
                     val newRequest = request.newBuilder()
                         .header("User-Agent", Settings.userAgent!!)
                         .build()
-                    chain.proceed(newRequest)
+                    val response = chain.proceed(newRequest)
+                    if (BuildConfig.DEBUG) {
+                        val name = request.url.pathSegments.last()
+                        if (name.matches(MergeInterceptor.spriteName)) {
+                            val body = response.body
+                            Log.d("PreviewSprite", "$name http=${response.code} type=${body.contentType()} length=${body.contentLength()}")
+                        }
+                    }
+                    response
                 }
                 .build()
         }
