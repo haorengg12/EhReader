@@ -170,6 +170,8 @@ object EhDB {
 
     fun getDownloadLocation(gid: Long): DownloadDirname? = db.downloadDirnameDao().load(gid)
 
+    fun unboundCompletedDownloadIds(): List<Long> = db.downloadDirnameDao().unboundCompletedIds()
+
     fun hasDownloadRecord(gid: Long): Boolean = db.downloadsDao().record(gid) != null
 
     @Synchronized

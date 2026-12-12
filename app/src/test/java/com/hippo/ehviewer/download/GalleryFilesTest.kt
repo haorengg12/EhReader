@@ -37,6 +37,103 @@ class GalleryFilesTest {
             it.put("00000002.png", byteArrayOf(1, 4, 5))
         }
         fun target(): MemoryGalleryFile = roots.getValue("one").children.getValue("doujinshi").children.getValue("12")
+
+        fun imported(cbz: Boolean = true): DownloadDirname {
+            start(cbz)
+            files.finish(12, 2)
+            return records.getValue(12).copy(rootUri = null).also { records[12] = it }
+        }
+
+        fun reconnect(selected: () -> String? = { "one" }) = files.reconnectImported(12, selected, { _, _ -> false }, {})
+    }
+
+    @Test
+    fun importedArchiveAndImagesReconnectOnlyAfterSelectingTheirRoot() {
+        for (cbz in listOf(true, false)) {
+            val f = Fixture()
+            val imported = f.imported(cbz)
+            val original = f.target().children.mapValues { it.value.data.toList() }
+            assertThrows(IOException::class.java) { f.reconnect { null } }
+            assertThrows(IOException::class.java) { f.reconnect { "two" } }
+            assertEquals(imported, f.records[12])
+            assertTrue(f.roots.getValue("two").children.isEmpty())
+            assertEquals(2, f.reconnect())
+            assertEquals(imported.copy(rootUri = "one", tempPath = null), f.records[12])
+            assertTrue(f.files.verify(f.records.getValue(12)))
+            assertNull(f.reconnect { "two" })
+            assertEquals("one", f.records[12]?.rootUri)
+            assertEquals(original, f.target().children.mapValues { it.value.data.toList() })
+        }
+    }
+
+    @Test
+    fun matchingMarkerSkipsReadingContentButStillRequiresAllFiles() {
+        for (cbz in listOf(true, false)) {
+            val f = Fixture()
+            val imported = f.imported(cbz)
+            val directory = f.target()
+            assertNull(f.files.reconnectImported(12, { "one" }, { _, _ -> false }, {}, quickOnly = true))
+            assertEquals(imported, f.records[12])
+            val name = if (cbz) "12.cbz" else "00000002.png"
+            val file = directory.children.remove(name)!!
+            fun quickCheck() = f.files.reconnectImported(12, { "one" }, { _, _ -> true }, {})
+            assertThrows(IllegalStateException::class.java) { quickCheck() }
+            assertEquals(imported, f.records[12])
+            directory.children[name] = file
+            val reads = directory.children.values.sumOf { it.readCount }
+            assertEquals(2, quickCheck())
+            assertEquals(reads, directory.children.values.sumOf { it.readCount })
+        }
+    }
+
+    @Test
+    fun wrongContentAndConflictingIdentityNeverBindAnImportedDownload() {
+        for (cbz in listOf(true, false)) {
+            val f = Fixture()
+            val imported = f.imported(cbz)
+            assertThrows(IllegalStateException::class.java) {
+                f.files.reconnectImported(12, { "one" }, { _, _ -> error("Conflicting token") }, {})
+            }
+            val file = f.target().children.getValue(if (cbz) "12.cbz" else "00000002.png")
+            val bytes = file.data
+            file.data = byteArrayOf(1, 9, 9)
+            assertThrows(IllegalStateException::class.java) { f.reconnect() }
+            file.data = bytes
+            f.records[12] = imported.copy(expectedPages = 3)
+            assertThrows(IllegalStateException::class.java) { f.reconnect() }
+            assertNull(f.records[12]?.rootUri)
+        }
+    }
+
+    @Test
+    fun rootChangeOrFailedCommitAllowsRetryWithoutRewritingTheArchive() {
+        val f = Fixture()
+        val imported = f.imported()
+        val archive = f.target().children.getValue("12.cbz")
+        val original = archive.data.clone()
+        var selected = "one"
+        assertThrows(IllegalStateException::class.java) { f.reconnect { selected.also { selected = "two" } } }
+        f.commitFails = true
+        assertThrows(IOException::class.java) { f.reconnect() }
+        assertEquals(imported, f.records[12])
+        f.commitFails = false
+        assertEquals(2, f.reconnect())
+        assertTrue(original.contentEquals(archive.data))
+    }
+
+    @Test
+    fun incompleteDownloadsAndUnsafePathsAreNeverReconnectedAsComplete() {
+        val f = Fixture()
+        assertNull(f.reconnect())
+        val imported = f.imported(false)
+        f.records[12] = imported.copy(phase = "downloading")
+        assertNull(f.reconnect())
+        f.records[12] = imported.copy(actualPath = "../12")
+        assertThrows(IllegalStateException::class.java) { f.reconnect() }
+        f.records[12] = imported
+        f.target().children.getValue("00000002.png").isSymbolicLink = true
+        assertThrows(IllegalStateException::class.java) { f.reconnect() }
+        assertNull(f.records[12]?.rootUri)
     }
 
     @Test

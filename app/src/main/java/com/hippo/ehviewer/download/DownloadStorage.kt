@@ -101,6 +101,21 @@ object DownloadStorage {
     }
     fun verify(location: DownloadDirname): Boolean = files.verify(location)
 
+    internal fun reconnectImported(gid: Long, quickOnly: Boolean = false, checkActive: () -> Unit): Int? = files.reconnectImported(
+        gid,
+        { Settings.downloadLocation?.uri?.toString() },
+        { directory, location ->
+            readRecoveryFile(uniFile(directory))?.let { (name, info) ->
+                val metadata = EhDB.getGalleryMetadata(gid)
+                val identity = GalleryRecoveryFile.identity(name, info, gid, metadata?.token, metadata?.pages)
+                check(identity.pages == location.expectedPages) { "Imported page count mismatch" }
+                identity.matchingMarker && identity.format == location.format
+            } == true
+        },
+        checkActive,
+        quickOnly,
+    )
+
     fun readable(file: UniFile): Boolean = runCatching {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         file.openInputStream().use { BitmapFactory.decodeStream(it, null, options) }
@@ -151,6 +166,27 @@ private class StorageFile(val file: UniFile) : GalleryFile {
     override val isSymbolicLink: Boolean
         get() = file.uri.scheme == "file" && java.io.File(file.uri.path!!).isSymbolicLink
     override fun findFile(name: String): GalleryFile? = file.findFile(name)?.let(::StorageFile)
+
+    /** SAF 一次查询取得文件名、类型及大小，避免对每张散图单独跨进程查询。 */
+    override fun contentNames(): List<String>? {
+        if (!UniFile.isTreeUri(file.uri)) {
+            return file.listFiles()?.mapNotNull {
+                if (it.isFile && !StorageFile(it).isSymbolicLink && it.length() != 0L) it.name else null
+            }
+        }
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(file.uri, DocumentsContract.getDocumentId(file.uri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
+        val cursor = application.contentResolver.query(uri, columns, null, null, null) ?: return null
+        val names = mutableListOf<String>()
+        cursor.use {
+            while (it.moveToNext()) {
+                if (it.getString(1) != DocumentsContract.Document.MIME_TYPE_DIR && (it.isNull(2) || it.getLong(2) != 0L)) {
+                    it.getString(0)?.let(names::add)
+                }
+            }
+        }
+        return names
+    }
     override fun createFile(name: String): GalleryFile? = file.createFile(name)?.let(::StorageFile)
     override fun createDirectory(name: String): GalleryFile? = file.createDirectory(name)?.let(::StorageFile)
     override fun listFiles(): Array<GalleryFile>? {

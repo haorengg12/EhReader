@@ -46,7 +46,9 @@ internal class MemoryGalleryFile(override var name: String, val parent: MemoryGa
         parent.children[name] = this
         return true
     }
-    override fun openInputStream() = ByteArrayInputStream(data)
+    var readCount = 0
+        private set
+    override fun openInputStream() = ByteArrayInputStream(data).also { readCount++ }
     override fun openOutputStream(): OutputStream {
         if (!writable || failOutput || parent?.failOutput == true) throw IOException("No space or permission")
         return object : ByteArrayOutputStream() {

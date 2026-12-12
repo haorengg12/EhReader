@@ -17,6 +17,7 @@ internal interface GalleryFile {
     fun createFile(name: String): GalleryFile?
     fun createDirectory(name: String): GalleryFile?
     fun listFiles(): Array<GalleryFile>?
+    fun contentNames(): List<String>? = listFiles()?.mapNotNull { if (it.isDirectory || it.isSymbolicLink) null else it.name }
     fun canWrite(): Boolean
     fun delete(): Boolean
     fun deleteDirectory(): Boolean
@@ -241,6 +242,52 @@ internal class GalleryFiles(
             throw IOException("Cannot create image $name with its exact name (provider returned $actual)")
         }
         return target
+    }
+
+    /** 备份不携带目录授权。只读核对当前根下的原成品，不执行换包恢复、创建目录或清理临时文件。 */
+    fun reconnectImported(
+        gid: Long,
+        selectedRoot: () -> String?,
+        matchesMarker: (GalleryFile, DownloadDirname) -> Boolean,
+        checkActive: () -> Unit,
+        quickOnly: Boolean = false,
+    ): Int? = withGalleryLock(gid) {
+        val old = load(gid)?.takeIf { it.rootUri == null && it.phase == "complete" } ?: return@withGalleryLock null
+        val uri = selectedRoot() ?: throw IOException("No authorized download root")
+        val candidate = old.copy(rootUri = uri, tempPath = null, lastError = null)
+        val root = root(candidate) ?: throw IOException("Download root unavailable")
+        val directory = resolve(root, candidate.dirname!!)
+        if (directory == null) {
+            if (quickOnly) return@withGalleryLock null
+            throw IOException("Imported gallery not found")
+        }
+        check(directory.isDirectory && candidate.actualPath != null)
+        val raw = checkNotNull(candidate.manifest)
+        val matched = matchesMarker(directory, candidate)
+        if (!matched && quickOnly) return@withGalleryLock null
+        val names = directory.contentNames() ?: throw IOException("Cannot enumerate imported gallery")
+        val content = names.filter { it == "$gid.cbz" || DownloadLayout.pagePattern.matches(it) }
+        val archive = candidate.format == "cbz"
+        check(candidate.expectedPages > 0 && raw.count { it == '\n' } + 1 == candidate.expectedPages)
+        val expected = if (archive) listOf("$gid.cbz") else raw.lineSequence().map { it.substringBefore(':') }.toList()
+        if (!archive) GalleryArchive.validateNames(expected)
+        check(content.sorted() == expected) { "Imported gallery files do not match" }
+        // 正式身份匹配时只读目录元数据。缺少可靠标记时才打开成品核对摘要。
+        if (!matched) {
+            val manifest = parseManifest(raw)
+            check(manifest.size == candidate.expectedPages)
+            for (name in expected) {
+                checkActive()
+                val file = resolve(directory, name) ?: throw IOException("Missing imported file")
+                file.openInputStream().use { input ->
+                    if (archive) check(GalleryArchive.manifest(input) == manifest) else check(GalleryArchive.digest(input) == manifest[name])
+                }
+            }
+        }
+        checkActive()
+        check(selectedRoot() == uri && load(gid) == old) { "Download location changed during verification" }
+        commit(candidate)
+        candidate.expectedPages
     }
 
     fun verify(location: DownloadDirname): Boolean = runCatching {

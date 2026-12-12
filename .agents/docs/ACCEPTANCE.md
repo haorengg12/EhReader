@@ -634,3 +634,9 @@
 - **内容** 拼图首次加载失败后，唯一一次联网重试使用 BitmapFactory。Debug 日志用 PreviewSprite 记录响应状态、类型、长度、文件头、来源和重试结果。
 - **文件** EhApplication、MergeInterceptor。[ARM64 调试包和校验记录](../../../release/2026年12月12日-12时25分39秒-1.9.0.9/)
 - **结果** 102 项 JVM 测试、69 项脚本测试、Spotless、ARM64 Debug 构建及包校验通过。lint 为 0 项错误、223 项警告。用模拟请求和解码器验证 20 个并发缩略图只重试一次、备用解码选择、短文件和窥读位置。画廊 4391796 前 40 页仍待真机验证。
+
+## 2026-12-12 导入备份后重新关联已下载画廊
+
+- **内容** 导入或选择下载目录后，后台按正式身份和文件列表关联未绑定的成品。单项和全局重试支持旧版导入失败的记录，缺少可靠标记时才读取成品核对摘要。启动失败不再虚报缺一页。
+- **文件** EhDB、DownloadDirnameDao、DownloadMaintenance、DownloadManager、DownloadStorage、GalleryFiles、SpiderQueen、AdvancedFragment、DownloadFragment 及下载测试。同步工作区需求和数据库文档，表结构未变。
+- **结果** 107 项 JVM 测试、69 项脚本测试、Spotless、ARM64 Debug 构建及包校验通过。lint 为 0 项错误、223 项警告。内存文件测试确认身份匹配时 CBZ 和散图内容读取均为 0 次。内存 SQLite 模拟 1 万条下载，选中 4,000 条未绑定成品，绑定后重复查询为 0。重置后导入、重选原目录、全局重试及大目录耗时待真机验证。

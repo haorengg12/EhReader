@@ -39,12 +39,14 @@ import com.hippo.ehviewer.client.EhClient
 import com.hippo.ehviewer.client.EhRequest
 import com.hippo.ehviewer.client.data.FavListUrlBuilder
 import com.hippo.ehviewer.client.parser.FavoritesParser
+import com.hippo.ehviewer.download.DownloadMaintenance
 import com.hippo.ehviewer.ui.scene.BaseScene
 import com.hippo.util.ExceptionUtils
 import com.hippo.util.LogCat
 import com.hippo.util.ReadableTime
 import com.hippo.util.isAtLeastS
 import com.hippo.util.launchIO
+import com.hippo.util.launchNonCancellable
 import com.hippo.util.withUIContext
 import com.hippo.yorozuya.IOUtils
 import java.io.BufferedInputStream
@@ -221,6 +223,7 @@ class AdvancedFragment : BasePreferenceFragment() {
                         }
                         if (null == error) {
                             com.hippo.ehviewer.download.DownloadManager.reloadFromDatabase()
+                            lifecycleScope.launchNonCancellable { DownloadMaintenance.reconnectImported() }
                             showTip(
                                 getString(R.string.settings_advanced_import_data_successfully),
                                 BaseScene.LENGTH_SHORT,

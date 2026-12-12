@@ -49,6 +49,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -99,6 +100,15 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         // 订阅完成后才启动下载，避免本地命中或准备失败早于监听器注册。
         launchIO {
             try {
+                if (forDownload) {
+                    val pages = DownloadStorage.reconnectImported(galleryInfo.gid) { ensureActive() }
+                    if (pages != null) {
+                        synchronized(mSpiderListeners) {
+                            if (downloadListener === listener) listener.onFinish(pages, pages, pages)
+                        }
+                        return@launchIO
+                    }
+                }
                 check(awaitReady()) { "Cannot prepare gallery" }
                 synchronized(mSpiderListeners) { if (listener in mSpiderListeners) listener.onGetPages(size) }
                 updateMode()
@@ -107,7 +117,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
             } catch (error: Exception) {
                 Log.e(TAG, "Cannot start gallery task", error)
                 synchronized(mSpiderListeners) {
-                    if (listener in mSpiderListeners) listener.onFinish(0, 0, galleryInfo.pages.coerceAtLeast(1))
+                    // 启动失败时还没有逐页结果，不能凭空计为缺一页。
+                    if (listener in mSpiderListeners) listener.onFinish(0, 0, 0, publishFailed = true)
                 }
             }
         }
@@ -305,7 +316,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         check(!(mReadReference < 0 || mDownloadReference < 0)) { "Mode reference < 0" }
     }
 
-    private val prepareJob = launchIO {
+    // 等待首次阅读或下载请求，已核验的导入成品无需联网、解包或重新发布。
+    private val prepareJob = launch(start = CoroutineStart.LAZY) {
         try {
             doPrepare()
         } catch (error: CancellationException) {

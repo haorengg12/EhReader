@@ -27,6 +27,9 @@ interface DownloadDirnameDao : BasicDao<DownloadDirname> {
     @Query("SELECT * FROM DOWNLOAD_LOCATIONS WHERE GID = :gid")
     fun load(gid: Long): DownloadDirname?
 
+    @Query("SELECT GID FROM DOWNLOAD_LOCATIONS WHERE ROOT_URI IS NULL AND PHASE = 'complete' AND GID IN (SELECT GID FROM DOWNLOADS)")
+    fun unboundCompletedIds(): List<Long>
+
     @Update
     fun update(downloadDirname: DownloadDirname)
 

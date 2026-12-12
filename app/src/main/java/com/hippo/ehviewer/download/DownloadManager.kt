@@ -123,6 +123,18 @@ object DownloadManager {
 
     fun hasActiveDownloads(): Boolean = !queue.isIdle
 
+    internal fun isQueued(gid: Long): Boolean = gid in queue.waitingIds || gid in queue.running
+
+    internal fun onImportedDownloadVerified(gid: Long, pages: Int) {
+        val info = mAllInfoMap[gid] ?: return
+        info.state = DownloadInfo.STATE_FINISH
+        info.legacy = 0
+        info.total = pages
+        info.finished = pages
+        info.downloaded = pages
+        notifyInfoUpdated(info)
+    }
+
     /** 备份事务完成后重建展示索引，不自动加入运行队列。 */
     fun reloadFromDatabase() {
         check(!hasActiveDownloads())
