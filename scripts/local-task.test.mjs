@@ -31,7 +31,7 @@ function fixture(t) {
     write('scripts/sample.test.mjs', 'export {};\n');
     write('app/build.gradle.kts', 'versionName = "0.1.2"\nversionCode = 102\n');
     write('../需求分析记录整理.md', requirementsTable('| F14 | 已交付筛选 | 待验收 |'));
-    for (const args of [['init', '-q'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture']]) {
+    for (const args of [['init', '-q', '-b', 'develop'], ['add', '.'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture']]) {
         assert.equal(command('git', args, repo).code, 0);
     }
     return { repo, workspace, write };
@@ -92,7 +92,7 @@ test('文档失败和未实现的静态检查如实报告；混合 Android 范�
     assert.equal(selectSteps([path.join(repo, 'app/X.kt'), path.join(repo, '.github/workflows/test.yml')], repo).gaps.length, 1);
 });
 
-function fakeDocker(write, { mutate = false } = {}) {
+function fakeDocker(write, { mutate = false, version } = {}) {
     return (program, args) => {
         if (program === 'docker') return { ...good(), stdout: args[0] === 'image' ? `sha256:${'a'.repeat(64)}\n` : '' };
         if (args.includes('-File')) {
@@ -104,11 +104,83 @@ function fakeDocker(write, { mutate = false } = {}) {
             writeFileSync(path.join(directory, 'EhReader-local-arm64-v8a.apk'), apk);
             writeFileSync(path.join(directory, 'SHA256SUMS.txt'), `${createHash('sha256').update(apk).digest('hex')}  EhReader-local-arm64-v8a.apk\n`);
             for (const file of ['VALIDATION.txt', 'source-sha.txt', 'source-status.txt']) writeFileSync(path.join(directory, file), 'mock evidence\n');
+            if (version) writeFileSync(path.join(directory, 'VALIDATION.txt'),
+                `EhReader-${version}-local-arm64-v8a.apk: package/version/ABI/signature/zipalign PASS\nUnit test XML files: 2\nDevice tests: NOT RUN\n`);
             if (mutate) write('app/X.kt', '// changed while building\n');
         }
         return good();
     };
 }
+
+const gradleFile = 'app/build.gradle.kts';
+const versionText = name => `versionName = "${name}"\nversionCode = ehReaderVersionCode(requireNotNull(versionName))\n`;
+
+async function promotionFixture(t) {
+    const { repo, write } = fixture(t);
+    const git = (...args) => assert.equal(command('git', args, repo).code, 0);
+    const commit = () => {
+        git('add', '.');
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'tested');
+    };
+    write('../build-tools/ehreader-docker/build.ps1', '# mock only\n');
+    write(gradleFile, versionText('1.9.0.11'));
+    write('app/X.kt', '// tested\n');
+    write('.agents/docs/ACCEPTANCE.md', '# history\n');
+    const tested = await runTask({ repo, task: 'tested', files: [gradleFile, 'app/X.kt'],
+        executor: fakeDocker(write, { version: '1.9.0.11' }) });
+    write('.agents/docs/ACCEPTANCE.md', '# history\n\n## Original test package\n');
+    commit();
+    write(gradleFile, versionText('1.9.1'));
+    const options = { repo, task: 'promotion', files: [gradleFile], testedTask: 'tested', executor: fakeDocker(write) };
+    return { repo, write, git, commit, tested, options };
+}
+
+test('确认通过后仅改版本，保留文本、差异与版本检查，不调 Docker、不生成新包', async t => {
+    const { options, repo, write } = await promotionFixture(t);
+    const state = await runTask({ ...options, executor: (program, args) => {
+        assert.equal(program, 'git'); assert.equal(args[0], 'diff'); return good();
+    } });
+    assert.deepEqual(state.results.map(item => item.step), ['text', 'diff', 'version-only']);
+    assert.equal(state.status, 'awaiting-review');
+    assert.equal(state.promotion.code, 1090100);
+    assert.equal(state.delivery, undefined);
+    assert.match(recordDraft(state), /未重新构建 APK/);
+    assert.equal(readTask(repo, options.task).results.at(-1).currentValidity, 'valid');
+    write('app/new.kt', '// untracked\n');
+    assert.equal(readTask(repo, options.task).status, 'stale');
+});
+
+test('单独升版不能从打包成功推断用户已通过，缺少证据或原始日志失效也恢复构建', async t => {
+    const { options, tested } = await promotionFixture(t);
+    writeFileSync(tested.results.at(-1).log, 'changed');
+    for (const testedTask of [undefined, 'missing', 'tested']) {
+        const state = await runTask({ ...options, testedTask });
+        assert.equal(state.results.at(-1).step, 'docker');
+        assert.ok(state.delivery);
+    }
+});
+
+test('Gradle 其他改动、范围外暂存文件及打包后已提交的源码变更均触发完整构建', async t => {
+    const { options, write, git, commit } = await promotionFixture(t);
+    write(gradleFile, versionText('1.10.0') + '// configuration changed\n');
+    assert.equal((await runTask(options)).results.at(-1).step, 'docker');
+    write(gradleFile, versionText('1.10.0'));
+    write('app/X.kt', '// edit after test\n');
+    git('add', 'app/X.kt');
+    assert.equal((await runTask(options)).results.at(-1).step, 'docker');
+    write(gradleFile, versionText('1.9.0.11'));
+    commit();
+    write(gradleFile, versionText('2.0.0'));
+    const changed = await runTask(options);
+    assert.equal(changed.results.at(-1).step, 'docker');
+    assert.match(changed.promotion.reason, /源码/);
+});
+
+test('转三段时删除第四段导致降版，不能作为专项校验通过', async t => {
+    const { options, write } = await promotionFixture(t);
+    write(gradleFile, versionText('1.9.0'));
+    await assert.rejects(runTask(options), /downgrade/);
+});
 
 function requirementsTable(...rows) {
     return ['## 1. 已实现需求', '', '| 编号 / 范围 | 简短描述 | 验收状态 |', '| --- | --- | --- |', ...rows,

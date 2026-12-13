@@ -1,6 +1,6 @@
 # EhReader 开发流程图
 
-更新日期：2026-12-12。阶段见[开发流程](DEVELOPMENT_FLOW.md)，版本算法见[发布规范](RELEASE_POLICY.md)，权限见[仓库管理](REPOSITORY_WORKFLOW.md)。模型选择参考[节点推荐组合](DEVELOPMENT_FLOW.md#节点推荐组合)，不改变授权条件。
+更新日期：2026-12-13。阶段见[开发流程](DEVELOPMENT_FLOW.md)，版本算法见[发布规范](RELEASE_POLICY.md)，权限见[仓库管理](REPOSITORY_WORKFLOW.md)。模型选择参考[节点推荐组合](DEVELOPMENT_FLOW.md#节点推荐组合)，不改变授权条件。
 
 代码变更的各阶段都适用[提问与确认规则](DEVELOPMENT_FLOW.md#代码变更中的提问与确认)。需要用户澄清或决定时及时提问，收到答复后再执行依赖该答复的操作。
 
@@ -17,7 +17,9 @@ flowchart TD
  BASE --> VALID{目标版本和安装编号合法}
  VALID -->|否| BLOCK
  VALID -->|是| CROSS{是否跨版本}
- CROSS -->|否| PREP[准备三段版本] --> C
+ CROSS -->|否| PREP[准备三段版本] --> TESTED{本地测试通过且仅升版，证据完整}
+ TESTED -->|是| VERSION[核对版本及安装编号，跳过本地 Docker 构建] --> C
+ TESTED -->|否| FULL[按原检查矩阵执行本地验证] --> C
  CROSS -->|是| ASK[询问一次，默认按远端正常规则并列明发布后果]
  ASK -->|明确同意| PREP
  ASK -->|中止| Z
@@ -68,6 +70,7 @@ flowchart TD
 - 推 develop 时以远端基准的最左变化位分流，提交目标版本为三段。独立快照保留原版本，核对方法见[发布规范](RELEASE_POLICY.md#独立源码快照)。
 - 第一、二位确认版本并明确授权推 develop 后，助手创建 PR 并开启原生 Auto-merge。GitHub 等待门禁通过后合并并触发发行，无需二次合并确认。
 - 第三位只构建并汇报，第四位仅本地 ARM64 Debug。远端快照只由用户明确指定，单独核对新分支和提交。
+- [版本专项校验](LOCAL_DEVELOPMENT.md#推送前的版本专项校验)仅影响本地重复构建，远端 CI 和正式发行检查照常执行。
 - 本地必要检查不因远端不运行 CI 而免除；失败、取消、NO-SOURCE、未运行分别记录。复用与恢复见开发流程，不绕过保护或强推。
 - 开启原生 Auto-merge 后 GitHub 可独立等待及合并；追加内容前先关闭，重新核验授权与新 SHA 后再开启，开启时的 SHA 匹配不永久锁定 PR。助手可交付等待状态，不承诺本地后台监控。
 - 目标流程与当前实现的差异见[部署与验收状态](RELEASE_POLICY.md#部署与验收状态)。提交前写已知记录，提交后 SHA/CI 留 temp 或 CI summary，不循环提交。
