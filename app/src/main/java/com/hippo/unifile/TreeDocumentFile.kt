@@ -54,11 +54,10 @@ internal class TreeDocumentFile : UniFile {
         } else {
             val index = displayName.lastIndexOf('.')
             if (index > 0) {
-                val name = displayName.substring(0, index)
                 val extension = displayName.substring(index + 1)
                 val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
                 if (!mimeType.isNullOrEmpty()) {
-                    val result = DocumentsContractApi21.createFile(mContext, uri, mimeType, name)
+                    val result = DocumentsContractApi21.createFile(mContext, uri, mimeType, displayName)
                     return if (result != null) {
                         TreeDocumentFile(
                             this,

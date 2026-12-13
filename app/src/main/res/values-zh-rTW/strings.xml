@@ -535,7 +535,7 @@
     <string name="settings_advanced_backup_favorite_success">備份收藏列表成功</string>
     <string name="settings_advanced_backup_favorite_failed">備份收藏列表失敗</string>
     <string name="settings_advanced_export_data">匯出檔案</string>
-    <string name="settings_advanced_export_data_summary">儲存資料至外接儲存設備，例如下載列表，快速搜尋列表</string>
+    <string name="settings_advanced_export_data_summary">將下載列表、快速搜尋、搜尋記錄等資料備份至外接儲存設備</string>
     <string name="settings_advanced_export_data_to">已匯出資料至 %s</string>
     <string name="settings_advanced_export_data_failed">無法匯出資料</string>
     <string name="settings_advanced_import_data">匯入資料</string>
@@ -643,12 +643,12 @@
     <string name="gallery_detail_local_error">正在顯示本機儲存的畫廊資訊。%1$s</string>
     <string name="gallery_detail_rating_without_count">%1$.2f / 5</string>
     <string name="settings_compatibility">相容性</string>
-    <string name="settings_compatibility_import_legacy">匯入舊版本EhViewer資料</string>
-    <string name="settings_compatibility_import_legacy_summary">匯入舊版本 EhViewer 的資料，尚未開放。</string>
-    <string name="settings_compatibility_restore_downloads">還原下載項目（舊版本）</string>
-    <string name="settings_compatibility_restore_downloads_summary">遷移舊版本下載目錄中的本機檔案，尚未開放。</string>
+    <string name="settings_compatibility_import_legacy">匯入舊版本資料</string>
+    <string name="settings_compatibility_import_legacy_summary">僅支援綠E或白Ev1.8.14（測試）</string>
+    <string name="settings_compatibility_restore_downloads">匯入舊版本畫廊</string>
+    <string name="settings_compatibility_restore_downloads_summary">遷移綠E或白Ev1.8.14的本機畫廊（測試）</string>
     <string name="settings_compatibility_unavailable">此功能尚未開放</string>
-    <string name="settings_download_restore_report">恢復 %1$d 項，略過 %2$d 項，失敗 %3$d 項。</string>
+    <string name="settings_download_restore_report">新增 %1$d 項，修復 %2$d 項，略過 %3$d 項，失敗 %4$d 項。</string>
     <string name="settings_download_clean_redundancy_report">清理 %1$d 項，略過 %2$d 項，失敗 %3$d 項。</string>
     <string name="settings_download_maintenance_stopped">請暫停下載並等待其他檔案操作完成後重試。</string>
     <string name="settings_download_clean_redundancy_failed">下載目錄無法使用或清理失敗。</string>

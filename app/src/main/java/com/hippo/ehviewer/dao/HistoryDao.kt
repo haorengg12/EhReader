@@ -22,12 +22,16 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Upsert
 
+internal const val HISTORY_QUERY = "SELECT " + GALLERY_COLUMNS + ", b.TIME, f.GID IS NOT NULL AS LOCAL_FAVORITED, " +
+    "COALESCE(m.ONLINE_FAVORITED, 0) AS ONLINE_FAVORITED, m.ACCOUNT_ID " +
+    "FROM HISTORY b JOIN GALLERY_METADATA m ON m.GID = b.GID LEFT JOIN LOCAL_FAVORITES f ON f.GID = b.GID"
+
 @Dao
 interface HistoryDao {
-    @Query("SELECT " + GALLERY_COLUMNS + ", b.TIME FROM HISTORY b JOIN GALLERY_METADATA m ON m.GID = b.GID ORDER BY b.TIME DESC")
+    @Query(HISTORY_QUERY + " ORDER BY b.TIME DESC")
     fun list(): List<HistoryInfo>
 
-    @Query("SELECT " + GALLERY_COLUMNS + ", b.TIME FROM HISTORY b JOIN GALLERY_METADATA m ON m.GID = b.GID WHERE b.GID = :gid")
+    @Query(HISTORY_QUERY + " WHERE b.GID = :gid")
     fun load(gid: Long): HistoryInfo?
 
     @Upsert
@@ -39,7 +43,7 @@ interface HistoryDao {
     @Query("DELETE FROM HISTORY WHERE GID = :gid")
     fun deleteByKey(gid: Long)
 
-    @Query("SELECT " + GALLERY_COLUMNS + ", b.TIME FROM HISTORY b JOIN GALLERY_METADATA m ON m.GID = b.GID ORDER BY b.TIME DESC")
+    @Query(HISTORY_QUERY + " ORDER BY b.TIME DESC")
     fun listLazy(): PagingSource<Int, HistoryInfo>
 
     @Query("DELETE FROM HISTORY")

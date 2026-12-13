@@ -7,7 +7,7 @@ import { REPO } from './release.mjs';
 
 const sha = 'a'.repeat(40);
 const event = () => ({ number: 12, action: 'opened', repository: { full_name: REPO }, pull_request: {
-    state: 'open', merged: false,
+    state: 'open', merged: false, body: '<!-- ehreader-release '+sha+' -->',
     head: { ref: 'develop', sha, repo: { full_name: REPO } },
     base: { ref: 'master', sha: 'b'.repeat(40), repo: { full_name: REPO } },
 } });
@@ -62,7 +62,7 @@ test('PR source/base changes and closed PRs invalidate the captured input', () =
 function fixture({ runs = [run()], jobList = jobs(), livePR = event().pull_request, transform } = {}) {
     let clock = 0;
     const calls = [];
-    const options = { event: event(), now: () => clock, timeoutMs: 40, intervalMs: 10,
+    const options = { event: event(), readPush: () => ({path:'official',sha,base:'b'.repeat(40)}), now: () => clock, timeoutMs: 40, intervalMs: 10,
         sleep: async ms => { clock += ms; }, report: () => {},
         api: async (endpoint, paginated) => {
             calls.push([endpoint, paginated]);
@@ -78,6 +78,33 @@ function fixture({ runs = [run()], jobList = jobs(), livePR = event().pull_reque
         } };
     return { options, calls };
 }
+
+test('patch builds and incorrect manual repair baselines cannot qualify for release', async () => {
+    const { options } = fixture();
+    await assert.rejects(waitForDevelopmentBuild({...options,readPush:()=>({path:'build',sha})}),/patch build/);
+    const repair = base => {
+        const manual = run({event:'workflow_dispatch',display_title:'EhReader workflow_dispatch '+base});
+        return fixture({runs:[manual], transform:endpoint=>endpoint==='actions/runs/101'?manual:undefined}).options;
+    };
+    await assert.rejects(waitForDevelopmentBuild(repair('c'.repeat(40))),/Repair base/);
+    assert.equal((await waitForDevelopmentBuild(repair('b'.repeat(40)))).sha,sha);
+});
+
+test('sync needs the patch route, same-head tag job and unchanged live intent', async () => {
+    const pr = event().pull_request;
+    pr.body = '<!-- ehreader-sync ' + sha + ' -->';
+    const tag = { ...jobs()[0], name: 'Development Tag' };
+    const setup = (jobList, livePR = pr) => {
+        const { options } = fixture({ jobList, livePR });
+        return { ...options, event: { ...event(), pull_request: pr }, readPush: () => ({ path: 'build', sha }) };
+    };
+    const valid = setup([...jobs(), tag]);
+    assert.equal((await waitForDevelopmentBuild(valid)).sha, sha);
+    await assert.rejects(waitForDevelopmentBuild({ ...valid, readPush: () => ({ path: 'official', sha }) }), /patch build/);
+    await assert.rejects(waitForDevelopmentBuild(setup(jobs())), /Development Tag/);
+    await assert.rejects(waitForDevelopmentBuild(setup([...jobs(), { ...tag, conclusion: 'skipped' }])), /Development Tag/);
+    await assert.rejects(waitForDevelopmentBuild(setup([...jobs(), tag], event().pull_request)), /marker changed/);
+});
 
 test('successful proof comes from exact run attempt and is rechecked before returning', async () => {
     const { options, calls } = fixture();

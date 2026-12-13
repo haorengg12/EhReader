@@ -5,9 +5,11 @@ import com.hippo.ehviewer.dao.DownloadDirname
 import java.io.IOException
 import java.util.concurrent.CancellationException
 
-internal data class RecoveryIdentity(val gid: Long, val token: String?, val pages: Int, val format: String? = null, val fromDisk: Boolean = true)
+internal data class RecoveryIdentity(val gid: Long, val token: String?, val pages: Int, val format: String? = null, val fromDisk: Boolean = true, val matchingMarker: Boolean = false)
 internal data class RecoveryCandidate(val identity: RecoveryIdentity, val location: DownloadDirname, val finished: Int)
-internal data class MaintenanceResult(var restored: Int = 0, var removed: Int = 0, var failed: Int = 0, var skipped: Int = 0, var stopped: Boolean = false)
+internal data class MaintenanceResult(var added: Int = 0, var repaired: Int = 0, var removed: Int = 0, var failed: Int = 0, var skipped: Int = 0, var stopped: Boolean = false) {
+    val changedDownloads get() = added + repaired
+}
 
 /** 仅扫描新版分类/GID 布局；恢复不搬文件，清理只删除可确认归属且不再下载的整个 GID 目录。 */
 internal class GalleryMaintenance(
@@ -74,8 +76,15 @@ internal class GalleryMaintenance(
                     continue
                 }
                 check(info.gid == entry.gid) { "Gallery identity mismatch" }
+                val exists = hasDownload(entry.gid)
+                val sameLocation = old != null && old.rootUri == rootUri && old.dirname == entry.path
+                // 位置及正式身份文件匹配的下载只读核对，不打开 CBZ 或重新计算散图摘要。
+                if (exists && sameLocation && canSkip(entry, old, info)) {
+                    result.skipped++
+                    continue
+                }
                 val candidate = inspect(entry, info, old)
-                if (old != null && (old.rootUri != rootUri || old.dirname != entry.path) && existingAvailable(old)) {
+                if (old != null && !sameLocation && existingAvailable(old)) {
                     check(old.phase == "complete" && candidate.location.phase == "complete" && old.manifest == candidate.location.manifest) { "Another valid gallery location already exists" }
                 }
                 if (busy() || inUse(entry.gid)) {
@@ -83,7 +92,7 @@ internal class GalleryMaintenance(
                     break
                 }
                 apply(candidate)
-                result.restored++
+                if (exists) result.repaired++ else result.added++
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 onError(error)
@@ -93,6 +102,24 @@ internal class GalleryMaintenance(
             }
         }
         return result
+    }
+
+    /** 核对身份与已登记的成品或临时位置；发布中断的记录仍交给完整校验。 */
+    private fun canSkip(entry: Entry, old: DownloadDirname, info: RecoveryIdentity): Boolean {
+        if (!info.matchingMarker || info.format != old.format || (old.expectedPages > 0 && info.pages != old.expectedPages)) return false
+        return when (old.phase) {
+            "complete" -> when (old.format) {
+                "cbz" -> old.actualPath == "${entry.path}/${entry.gid}.cbz" && entry.directory.findFile("${entry.gid}.cbz")?.isDirectory == false
+                "images" -> old.actualPath == entry.path
+                else -> false
+            }
+            "downloading" -> {
+                val name = old.tempPath?.substringAfterLast('/') ?: return false
+                old.tempPath == "${entry.path}/$name" && entry.directory.findFile(name)?.isDirectory == true
+            }
+            "pending" -> old.tempPath == null && old.actualPath == null
+            else -> false
+        }
     }
 
     /** 下载列表中的 GID、正在阅读的目录及未知文件均受保护；只有删除成功才更新位置记录。 */

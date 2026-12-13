@@ -9,7 +9,9 @@ description: 在 EhReader 明确要求本地 Docker 打包、生成测试 APK �
 
 ## 确定本次输入
 
-核对分支、SHA、工作区未提交状态及版本意向；按变更选择检查。准备最终版本后再打包。默认本地仅 ARM64 Debug；Release、全架构和正式密钥按[发布边界](../../docs/RELEASE_POLICY.md#发布边界)另行判断授权，不能因入口提供 ReleaseAll 就使用它代替 ARM64 Release。
+核对分支、SHA、工作区未提交状态及版本意向；按变更选择检查。交付本地新测试包且未指定版本时，助手先按[版本准备规则](../../docs/DEVELOPMENT_FLOW.md#版本准备第-2-阶段)自动递增第四段，再记录输入。仅核验产物或同次失败重试不递增。默认本地仅 ARM64 Debug；Release、全架构和正式密钥按[发布边界](../../docs/RELEASE_POLICY.md#发布边界)另行判断授权，不能因入口提供 ReleaseAll 就使用它代替 ARM64 Release。
+
+本地测试包优先通过[本地任务调度入口](../../docs/LOCAL_DEVELOPMENT.md#本地任务调度入口)调用 Docker，保留任务名和 temp 证据，以便测试通过后做[版本专项校验](../../docs/LOCAL_DEVELOPMENT.md#推送前的版本专项校验)。已满足专项校验条件且仅准备推送时跳过本地 Docker 步骤。明确要求交付新包时照常构建。
 
 执行前读[当前能力与缺项](references/current-capabilities.md)，检查工作区 `build-tools/ehreader-docker` 是否存在并审阅本次实际使用的脚本；独立克隆没有这些文件时报告缺失，不根据路径示例自行下载或重建工具链。确认 Docker daemon、现有镜像和固定工作卷无并发占用，保存实际镜像 ID 与工具版本。不要为查版本触发镜像拉取或升级。
 
@@ -34,7 +36,7 @@ $builder = Join-Path $workspaceRoot 'build-tools/ehreader-docker/build.ps1'
 
 ## 交付与记录
 
-只有本次构建及必要包检查成功后，才将本次 APK、SHA256SUMS、来源清单及最终验收报告整理到工作区 `release/<本次构建>`。直接使用入口的默认 OutputRoot 会把日志也放进 release；以上示例利用已有参数避免这一点，无需迁移历史材料。日志、lint/test 报告等留在 temp 并由最终报告引用。
+只有本次构建及必要包检查成功后，才按[本地测试包交付命名](../../docs/LOCAL_DEVELOPMENT.md#本地测试包交付命名)整理 APK、SHA256SUMS、来源清单及最终验收报告。直接使用入口的默认 OutputRoot 会把日志也放进 release；以上示例利用已有参数避免这一点，无需迁移历史材料。日志、lint/test 报告等留在 temp 并由最终报告引用。
 
 来源清单补齐实际命令/退出状态、镜像与工具版本、Git SHA/dirty 状态、输入和替换散列、宿主构建前后比较、实际包身份/版本/ABI/证书及对齐结果。仅有 SHA 和 source-status.txt 不能完整标识未提交内容。无法补齐的证据明确列为未验证；包生成成功与完整验收分别给出结论。
 

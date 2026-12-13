@@ -8,7 +8,7 @@ import { defaultFiles, links } from './check-docs.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const hash = value => digest(JSON.stringify(value));
-const implementation = ['local-task.mjs', 'check-results.mjs', 'check-docs.mjs', 'task-records.mjs', 'task-recovery.mjs'].map(name => fileURLToPath(new URL(name, import.meta.url)));
+const implementation = ['local-task.mjs', 'local-promotion.mjs', 'version-policy.mjs', 'check-results.mjs', 'check-docs.mjs', 'task-records.mjs', 'task-recovery.mjs'].map(name => fileURLToPath(new URL(name, import.meta.url)));
 const inside = (root, file) => { const rel = path.relative(root, file); return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel); };
 
 function walk(directory) {

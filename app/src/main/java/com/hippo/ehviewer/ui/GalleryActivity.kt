@@ -1048,7 +1048,6 @@ class GalleryActivity :
             }
             when (which) {
                 0 -> {
-                    mGalleryProvider!!.removeCache(page)
                     mGalleryProvider!!.forceRequest(page)
                 }
                 1 -> shareImage(page)

@@ -10,37 +10,46 @@ import com.hippo.ehviewer.EhDB
 import com.hippo.ehviewer.Settings
 import com.hippo.ehviewer.client.data.GalleryInfo
 import com.hippo.ehviewer.dao.DownloadDirname
+import com.hippo.ehviewer.jni.mapCbz
 import com.hippo.ehviewer.spider.SpiderInfo
 import com.hippo.ehviewer.spider.encodeSpiderInfo
 import com.hippo.ehviewer.spider.readFromCache
 import com.hippo.ehviewer.spider.readFromUniFile
 import com.hippo.unifile.TreeDocumentFile
 import com.hippo.unifile.UniFile
+import com.hippo.unifile.isSymbolicLink
 import com.hippo.unifile.openInputStream
 import com.hippo.unifile.openOutputStream
 
 /** 连接私有主库与授权文件系统；路径及发布规则由 GalleryFiles 统一执行。 */
 object DownloadStorage {
-    private val readCache = GalleryReadCache { UniFile.fromUri(application, it.toUri())?.let(::StorageFile) }
+    private val readCache = GalleryReadCache(::openRoot)
     private val files = GalleryFiles(
         EhDB::getDownloadLocation,
         EhDB::putDownloadLocation,
         EhDB::completeDownload,
-        { UniFile.fromUri(application, it.toUri())?.let(::StorageFile) },
+        ::openRoot,
         { readable((it as StorageFile).file) },
     )
 
     fun container(gid: Long): UniFile? = (files.container(gid) as? StorageFile)?.file
-    fun imageDirectory(gid: Long): UniFile? {
-        val location = EhDB.getDownloadLocation(gid)
-        return if (location?.phase == "complete" && location.format == "cbz") {
-            val root = location.rootUri ?: throw java.io.IOException("Download root unavailable")
-            (readCache.directory(root, gid) as StorageFile).file
-        } else {
-            (files.imageDirectory(gid) as? StorageFile)?.file
+    fun imageDirectory(gid: Long): UniFile? = (files.imageDirectory(gid) as? StorageFile)?.file
+
+    internal fun cbzReader(gid: Long) = CbzReader(gid, files) { archive ->
+        try {
+            mapCbz(uniFile(archive))
+        } catch (error: java.io.IOException) {
+            Log.w("DownloadStorage", "CBZ mapping unavailable, using stream", error)
+            null
         }
     }
-    fun archive(gid: Long): UniFile? = (files.archive(gid) as? StorageFile)?.file
+    fun copyArchivePage(gid: Long, index: Int, output: (String) -> java.io.OutputStream): Boolean = files.withArchive(gid) { _, _, archive ->
+        GalleryArchive.copyPage(archive.openInputStream(), index, output)
+    } == true
+
+    fun refreshArchivePage(gid: Long, index: Int, name: String, page: UniFile, onPageReady: () -> Unit) {
+        files.refreshArchivePage(gid, index, name, StorageFile(page), onPageReady)
+    }
 
     fun isCompletedArchive(gid: Long): Boolean = EhDB.getDownloadLocation(gid)?.let { it.phase == "complete" && it.format == "cbz" } == true
 
@@ -55,15 +64,13 @@ object DownloadStorage {
         }
     }
 
-    /** 按需解压一页到对应根的 temp_read/GID，读取和重试均不向成品目录写图片。 */
-    fun readArchivePage(gid: Long, index: Int): UniFile? {
-        val location = EhDB.getDownloadLocation(gid)?.takeIf { it.phase == "complete" && it.format == "cbz" } ?: return null
+    /** 仅在无法映射或不能直接读取条目时回退到 temp_read/GID。 */
+    fun readArchivePage(gid: Long, index: Int): UniFile? = files.withArchive(gid) { location, _, archive ->
         val root = location.rootUri ?: throw java.io.IOException("Download root unavailable")
         val item = location.manifest?.lines()?.getOrNull(index) ?: throw java.io.IOException("Missing page manifest")
         val name = item.substringBefore(':')
         check(DownloadLayout.pagePattern.matches(name) && name.substringBefore('.').toInt() == index + 1) { "Invalid page manifest" }
-        val archive = archive(gid) ?: throw java.io.IOException("Missing completed archive")
-        return (
+        (
             readCache.page(root, gid, name, item.substringAfter(':')) { output ->
                 archive.openInputStream().use { input ->
                     check(GalleryArchive.copyPage(input, name, output, item.substringAfter(':'))) { "Missing archive page" }
@@ -72,9 +79,9 @@ object DownloadStorage {
             ).file
     }
 
-    fun prepare(info: GalleryInfo): UniFile {
+    fun prepare(info: GalleryInfo): UniFile? {
         EhDB.putGalleryMetadata(info)
-        if (isCompletedArchive(info.gid)) return imageDirectory(info.gid) ?: throw java.io.IOException("Read cache unavailable")
+        if (isCompletedArchive(info.gid)) return null
         return (
             files.prepare(
                 info.gid,
@@ -96,6 +103,21 @@ object DownloadStorage {
     }
     fun verify(location: DownloadDirname): Boolean = files.verify(location)
 
+    internal fun reconnectImported(gid: Long, quickOnly: Boolean = false, checkActive: () -> Unit): Int? = files.reconnectImported(
+        gid,
+        { Settings.downloadLocation?.uri?.toString() },
+        { directory, location ->
+            readRecoveryFile(uniFile(directory))?.let { (name, info) ->
+                val metadata = EhDB.getGalleryMetadata(gid)
+                val identity = GalleryRecoveryFile.identity(name, info, gid, metadata?.token, metadata?.pages)
+                check(identity.pages == location.expectedPages) { "Imported page count mismatch" }
+                identity.matchingMarker && identity.format == location.format
+            } == true
+        },
+        checkActive,
+        quickOnly,
+    )
+
     fun readable(file: UniFile): Boolean = runCatching {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         file.openInputStream().use { BitmapFactory.decodeStream(it, null, options) }
@@ -114,23 +136,27 @@ object DownloadStorage {
     @Synchronized
     internal fun writeRecoveryInfo(directory: UniFile, info: SpiderInfo) = GalleryRecoveryFile.write(StorageFile(directory), info.encodeSpiderInfo())
 
-    fun readRecoveryInfo(directory: UniFile): SpiderInfo? = GalleryRecoveryFile.names.firstNotNullOfOrNull { name ->
-        directory.findFile(name)?.let(::readFromUniFile)
+    fun readRecoveryInfo(directory: UniFile): SpiderInfo? = readRecoveryFile(directory)?.second
+
+    internal fun readRecoveryFile(directory: UniFile): Pair<String, SpiderInfo>? = GalleryRecoveryFile.names.firstNotNullOfOrNull { name ->
+        directory.findFile(name)?.let(::readFromUniFile)?.let { name to it }
     }
 
     internal fun storageFile(file: UniFile): GalleryFile = StorageFile(file)
     internal fun uniFile(file: GalleryFile): UniFile = (file as StorageFile).file
     internal fun removeReadCache(rootUri: String, gid: Long): Boolean = readCache.removeGallery(rootUri, gid)
 
-    internal fun captureDeletion(location: DownloadDirname): GalleryDeletionPlan = GalleryDeletionPlan.capture(location) {
-        val uri = it.toUri()
+    internal fun captureDeletion(location: DownloadDirname): GalleryDeletionPlan = GalleryDeletionPlan.capture(location, ::openRoot)
+
+    private fun openRoot(rootUri: String): GalleryFile? {
+        val uri = rootUri.toUri()
         // 保留数据库记录的精确 document URI，不能重新解释成 SAF tree 的顶层目录。
         val root = if (UniFile.isTreeUri(uri) && DocumentsContract.isDocumentUri(application, uri)) {
             TreeDocumentFile(null, application, uri)
         } else {
             UniFile.fromUri(application, uri)
         }
-        root?.let(::StorageFile)
+        return root?.let(::StorageFile)
     }
 }
 
@@ -140,10 +166,29 @@ private class StorageFile(val file: UniFile) : GalleryFile {
     override val identity: String
         get() = if (file.uri.scheme == "file") java.io.File(file.uri.path!!).canonicalPath else file.uri.toString()
     override val isSymbolicLink: Boolean
-        get() = file.uri.scheme == "file" && java.io.File(file.uri.path!!).let {
-            java.io.File(it.parentFile?.canonicalFile, it.name).absoluteFile != it.canonicalFile
-        }
+        get() = file.uri.scheme == "file" && java.io.File(file.uri.path!!).isSymbolicLink
     override fun findFile(name: String): GalleryFile? = file.findFile(name)?.let(::StorageFile)
+
+    /** SAF 一次查询取得文件名、类型及大小，避免对每张散图单独跨进程查询。 */
+    override fun contentNames(): List<String>? {
+        if (!UniFile.isTreeUri(file.uri)) {
+            return file.listFiles()?.mapNotNull {
+                if (it.isFile && !StorageFile(it).isSymbolicLink && it.length() != 0L) it.name else null
+            }
+        }
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(file.uri, DocumentsContract.getDocumentId(file.uri))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE)
+        val cursor = application.contentResolver.query(uri, columns, null, null, null) ?: return null
+        val names = mutableListOf<String>()
+        cursor.use {
+            while (it.moveToNext()) {
+                if (it.getString(1) != DocumentsContract.Document.MIME_TYPE_DIR && (it.isNull(2) || it.getLong(2) != 0L)) {
+                    it.getString(0)?.let(names::add)
+                }
+            }
+        }
+        return names
+    }
     override fun createFile(name: String): GalleryFile? = file.createFile(name)?.let(::StorageFile)
     override fun createDirectory(name: String): GalleryFile? = file.createDirectory(name)?.let(::StorageFile)
     override fun listFiles(): Array<GalleryFile>? {
@@ -163,6 +208,7 @@ private class StorageFile(val file: UniFile) : GalleryFile {
     }
     override fun canWrite(): Boolean = file.ensureDir() && file.canWrite()
     override fun delete(): Boolean = if (file.uri.scheme == "file") java.io.File(file.uri.path!!).delete() else file.delete()
+    override fun deleteDirectory(): Boolean = file.delete()
     override fun renameTo(name: String): Boolean = file.renameTo(name)
     override fun openInputStream() = file.openInputStream()
     override fun openOutputStream() = file.openOutputStream()

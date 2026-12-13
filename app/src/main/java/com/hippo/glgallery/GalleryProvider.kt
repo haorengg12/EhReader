@@ -88,6 +88,7 @@ abstract class GalleryProvider {
     }
 
     fun forceRequest(index: Int) {
+        removeCache(index)
         onForceRequest(index)
     }
 

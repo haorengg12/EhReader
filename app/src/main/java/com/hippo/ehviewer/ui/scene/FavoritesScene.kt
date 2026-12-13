@@ -802,12 +802,11 @@ class FavoritesScene :
         }
     }
 
-    // Update fav cat on history
-    private fun updateHistoryFavSlot(gidArray: LongArray?, slot: Int) {
+    private fun updateOnlineFavorites(gidArray: LongArray?, slot: Int) {
         if (gidArray != null) {
+            val name = Settings.favCat.getOrNull(slot)
             for (gid in gidArray) {
-                // DB Actions
-                EhDB.updateHistoryFavSlot(gid, slot)
+                EhDB.updateOnlineFavorite(gid, slot, name)
             }
         }
     }
@@ -827,7 +826,7 @@ class FavoritesScene :
     ) : EhCallback<FavoritesScene?, Void?>(context) {
         override fun onSuccess(result: Void?) {
             val scene = this@FavoritesScene
-            scene.updateHistoryFavSlot(mGidArray, mSlot)
+            scene.updateOnlineFavorites(mGidArray, mSlot)
             scene.onGetFavoritesLocal(mKeyword, mTaskId)
         }
 
@@ -857,7 +856,7 @@ class FavoritesScene :
             Settings.favCat = result.catArray
             Settings.favCount = result.countArray
             val scene = this@FavoritesScene
-            scene.updateHistoryFavSlot(mGidArray, mSlot)
+            scene.updateOnlineFavorites(mGidArray, mSlot)
             if (mLocal) {
                 scene.onGetFavoritesLocal(mKeyword, mTaskId)
             } else {
@@ -937,7 +936,6 @@ class FavoritesScene :
                 }
                 // DB Actions
                 EhDB.removeLocalFavorites(gidArray)
-                updateHistoryFavSlot(gidArray, mFavSlot)
                 mModifyGiList.clear()
                 mHelper!!.refresh()
             } else { // Delete cloud fav

@@ -19,7 +19,6 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.paging.PagingSource
-import androidx.room.Room.databaseBuilder
 import com.hippo.ehviewer.EhApplication.Companion.ehDatabase
 import com.hippo.ehviewer.client.data.GalleryInfo
 import com.hippo.ehviewer.dao.BasicDao
@@ -38,6 +37,8 @@ import com.hippo.ehviewer.dao.LocalFavoriteInfo
 import com.hippo.ehviewer.dao.LocalFavoriteRecord
 import com.hippo.ehviewer.dao.QuickSearch
 import com.hippo.ehviewer.dao.ReadingState
+import com.hippo.ehviewer.dao.SearchHistoryBackup
+import com.hippo.ehviewer.dao.mainDatabaseBuilder
 import com.hippo.ehviewer.download.DownloadManager
 import com.hippo.unifile.UniFile
 import com.hippo.util.sendTo
@@ -114,10 +115,9 @@ object EhDB {
             putGalleryMetadata(info)
             val dao = db.downloadsDao()
             val previous = dao.record(info.gid)
-            val record = previous ?: DownloadRecord(info.gid)
-            // 普通下载状态更新保留导入来源及旧路径；新记录使用实体默认标记 false。
             dao.put(
-                record.copy(
+                DownloadRecord(
+                    gid = info.gid,
                     state = info.state,
                     remainingPages = info.legacy,
                     time = info.time,
@@ -171,6 +171,10 @@ object EhDB {
 
     fun getDownloadLocation(gid: Long): DownloadDirname? = db.downloadDirnameDao().load(gid)
 
+    fun unboundCompletedDownloadIds(): List<Long> = db.downloadDirnameDao().unboundCompletedIds()
+
+    fun hasDownloadRecord(gid: Long): Boolean = db.downloadsDao().record(gid) != null
+
     @Synchronized
     fun putDownloadLocation(location: DownloadDirname) {
         check(location.gid !in deletingDownloads) { "Download is being deleted" }
@@ -198,7 +202,7 @@ object EhDB {
         }
     }
 
-    /** 恢复下载仅重建当前画廊的业务关系；原有导入标记、分组、旧路径及阅读进度保留。 */
+    /** 恢复下载仅重建当前画廊的业务关系，保留原有分组、下载时间及阅读进度。 */
     @Synchronized
     fun restoreDownload(info: GalleryInfo, location: DownloadDirname, finished: Int, spiderInfo: ByteArray, startPage: Int) {
         check(info.gid !in deletingDownloads) { "Download is being deleted" }
@@ -432,15 +436,22 @@ object EhDB {
     }
 
     @Synchronized
-    fun updateHistoryFavSlot(gid: Long, slot: Int) {
-        val metadata = getGalleryMetadata(gid) ?: return
-        val account = com.hippo.ehviewer.client.EhCookieStore.getCookieValue(
-            com.hippo.ehviewer.client.EhUrl.HOST_E.toHttpUrl(),
-            com.hippo.ehviewer.client.EhCookieStore.KEY_IPB_MEMBER_ID,
-        )
-        val snapshot = if (account == metadata.accountId) org.json.JSONObject(metadata.accountSnapshot ?: "{}") else org.json.JSONObject()
-        snapshot.put("favoriteSlot", slot).put("favorited", slot >= 0)
-        db.galleryMetadataDao().put(metadata.copy(accountId = account, accountSnapshot = snapshot.toString()))
+    fun updateOnlineFavorite(gid: Long, slot: Int, name: String?) {
+        val account = currentAccount()
+        db.runInTransaction {
+            val dao = db.galleryMetadataDao()
+            val metadata = dao.load(gid) ?: GalleryMetadata(gid)
+            val onlineSlot = slot.takeIf { it in 0..9 }
+            dao.put(
+                metadata.copy(
+                    onlineFavorited = onlineSlot != null,
+                    favoriteSlot = onlineSlot,
+                    favoriteName = name.takeIf { onlineSlot != null },
+                    accountId = account,
+                    accountSnapshot = metadata.accountSnapshot.takeIf { metadata.accountId == account },
+                ),
+            )
+        }
     }
 
     @Synchronized
@@ -507,24 +518,24 @@ object EhDB {
         for (item in list) to.insert(item)
     }
 
-    /** 新版备份包括全部 GID 关系、位置及阅读状态；不含图片与目录授权。 */
+    /** 备份主库及搜索框历史，不含图片与目录授权。 */
     @Synchronized
     fun exportDB(context: Context, uri: Uri): Boolean {
         val name = "ehreader.export.db"
         return runCatching {
             context.deleteDatabase(name)
-            databaseBuilder(context, EhDatabase::class.java, name).setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE).build().use { target ->
+            mainDatabaseBuilder(context, name).setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE).build().use { target ->
                 db.runInTransaction {
                     target.runInTransaction {
                         db.galleryMetadataDao().list().forEach { target.galleryMetadataDao().put(it) }
                         db.downloadsDao().records().forEach { target.downloadsDao().put(it) }
                         db.historyDao().records().forEach { target.historyDao().put(it) }
                         db.localFavoritesDao().records().forEach { target.localFavoritesDao().put(it) }
-                        db.bookmarksBao().records().forEach { target.bookmarksBao().put(it) }
                         db.galleryMetadataDao().readingStates().forEach { target.galleryMetadataDao().putReadingState(it) }
                         copyDao(db.downloadLabelDao(), target.downloadLabelDao())
                         copyDao(db.downloadDirnameDao(), target.downloadDirnameDao())
                         copyDao(db.quickSearchDao(), target.quickSearchDao())
+                        SearchHistoryBackup.write(target.openHelper.writableDatabase, EhApplication.searchDatabase.historySnapshot())
                         copyDao(db.filterDao(), target.filterDao())
                         DownloadTagIndex.rebuild(target.openHelper.writableDatabase)
                     }
@@ -535,7 +546,7 @@ object EhDB {
         }.onFailure { Log.e(TAG, "Backup failed", it) }.getOrDefault(false).also { context.deleteDatabase(name) }
     }
 
-    /** 先验证新版备份所有表，再整体事务合并；本应用 schema 1/2 可迁移，旧版 eh.db 不自动转换，失败全部回滚。 */
+    /** 将 EhReader 备份副本升级到当前结构，主库与独立的搜索建议库各自使用事务。 */
     @Synchronized
     fun importDB(context: Context, uri: Uri): String? {
         val name = "ehreader.restore.db"
@@ -543,25 +554,23 @@ object EhDB {
         return runCatching {
             check(!DownloadManager.hasActiveDownloads()) { "Pause downloads before restoring" }
             check(deletingDownloads.isEmpty()) { "Wait for download deletion before restoring" }
-            databaseBuilder(context, EhDatabase::class.java, name)
-                .addMigrations(DownloadTagIndex.MIGRATION_2_3)
+            mainDatabaseBuilder(context, name)
                 .createFromInputStream { context.contentResolver.openInputStream(uri) }.build().use { source ->
                     val metadata = source.galleryMetadataDao().list()
                     val downloads = source.downloadsDao().records()
                     val history = source.historyDao().records()
                     val favorites = source.localFavoritesDao().records()
-                    val bookmarks = source.bookmarksBao().records()
                     val reading = source.galleryMetadataDao().readingStates()
                     val locations = source.downloadDirnameDao().list()
                     val labels = source.downloadLabelDao().list()
                     val searches = source.quickSearchDao().list()
+                    val keywords = SearchHistoryBackup.read(source.openHelper.readableDatabase)
                     val filters = source.filterDao().list()
                     db.runInTransaction {
                         metadata.forEach { if (getGalleryMetadata(it.gid) == null) db.galleryMetadataDao().put(it) }
                         downloads.forEach { if (db.downloadsDao().load(it.gid) == null) db.downloadsDao().put(it.copy(state = DownloadInfo.STATE_NONE)) }
                         history.forEach { if (db.historyDao().load(it.gid) == null) db.historyDao().put(it) }
                         favorites.forEach { if (!db.localFavoritesDao().contains(it.gid)) db.localFavoritesDao().put(it) }
-                        bookmarks.forEach { if (db.bookmarksBao().load(it.gid) == null) db.bookmarksBao().put(it) }
                         reading.forEach { if (getReadingState(it.gid) == null) db.galleryMetadataDao().putReadingState(it) }
                         locations.forEach { if (getDownloadLocation(it.gid) == null) putDownloadLocation(it.copy(rootUri = null)) }
                         labels.forEach { label -> if (db.downloadLabelDao().list().none { it.label == label.label }) addDownloadLabel(label) }
@@ -573,6 +582,7 @@ object EhDB {
                         }
                         filters.forEach { item -> if (item !in db.filterDao().list()) addFilter(item) }
                         DownloadTagIndex.rebuild(db.openHelper.writableDatabase)
+                        if (keywords.isNotEmpty()) EhApplication.searchDatabase.mergeHistory(keywords)
                     }
                 }
             null

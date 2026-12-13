@@ -37,6 +37,7 @@ import com.hippo.ehviewer.client.parser.GalleryPageUrlParser
 import com.hippo.ehviewer.download.DownloadStorage
 import com.hippo.ehviewer.download.GalleryOperations
 import com.hippo.image.Image
+import com.hippo.image.UniFileSource
 import com.hippo.unifile.UniFile
 import com.hippo.util.ExceptionUtils
 import com.hippo.util.launchIO
@@ -48,6 +49,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -62,7 +64,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.coroutines.executeAsync
 
@@ -99,6 +100,15 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         // 订阅完成后才启动下载，避免本地命中或准备失败早于监听器注册。
         launchIO {
             try {
+                if (forDownload) {
+                    val pages = DownloadStorage.reconnectImported(galleryInfo.gid) { ensureActive() }
+                    if (pages != null) {
+                        synchronized(mSpiderListeners) {
+                            if (downloadListener === listener) listener.onFinish(pages, pages, pages)
+                        }
+                        return@launchIO
+                    }
+                }
                 check(awaitReady()) { "Cannot prepare gallery" }
                 synchronized(mSpiderListeners) { if (listener in mSpiderListeners) listener.onGetPages(size) }
                 updateMode()
@@ -107,7 +117,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
             } catch (error: Exception) {
                 Log.e(TAG, "Cannot start gallery task", error)
                 synchronized(mSpiderListeners) {
-                    if (listener in mSpiderListeners) listener.onFinish(0, 0, galleryInfo.pages.coerceAtLeast(1))
+                    // 启动失败时还没有逐页结果，不能凭空计为缺一页。
+                    if (listener in mSpiderListeners) listener.onFinish(0, 0, 0, publishFailed = true)
                 }
             }
         }
@@ -180,7 +191,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         val publish = downloadMode
         val listeners = synchronized(mSpiderListeners) { mSpiderListeners.toList() }
         finishJob = launch {
-            var success = mFinishedPages.get()
+            val success = mFinishedPages.get()
+            var publishFailed = false
             if (publish && success == size) {
                 try {
                     writeSpiderInfoToLocal()
@@ -195,15 +207,15 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                         it.lastError = error.message
                         EhDB.putDownloadLocation(it)
                     }
-                    success = (size - 1).coerceAtLeast(0)
+                    publishFailed = true
                 }
             }
-            if (success == size) {
+            if (success == size && !publishFailed) {
                 mSpiderInfo.upgradeFrom = null
                 mSpiderInfo.saveToCache()
             }
             synchronized(mSpiderListeners) {
-                listeners.filter { it in mSpiderListeners && (publish || it !== downloadListener) }.forEach { it.onFinish(success, mDownloadedPages.get(), size) }
+                listeners.filter { it in mSpiderListeners && (publish || it !== downloadListener) }.forEach { it.onFinish(success, mDownloadedPages.get(), size, publishFailed) }
             }
         }
     }
@@ -304,7 +316,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         check(!(mReadReference < 0 || mDownloadReference < 0)) { "Mode reference < 0" }
     }
 
-    private val prepareJob = launchIO {
+    // 等待首次阅读或下载请求，已核验的导入成品无需联网、解包或重新发布。
+    private val prepareJob = launch(start = CoroutineStart.LAZY) {
         try {
             doPrepare()
         } catch (error: CancellationException) {
@@ -351,6 +364,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         // 独立收尾任务等待所有写文件/写库协程退出，删除操作可等待本任务，避免退出后重建位置。
         return CoroutineScope(Dispatchers.IO).launch {
             queenScope.coroutineContext[Job]!!.cancelAndJoin()
+            mSpiderDen.closeArchive()
             runCatching {
                 writeSpiderInfoToLocal()
             }.onFailure {
@@ -588,7 +602,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
         fun onPageDownload(index: Int, contentLength: Long, receivedSize: Long, bytesRead: Int)
         fun onPageSuccess(index: Int, finished: Int, downloaded: Int, total: Int)
         fun onPageFailure(index: Int, error: String?, finished: Int, downloaded: Int, total: Int)
-        fun onFinish(finished: Int, downloaded: Int, total: Int)
+        fun onFinish(finished: Int, downloaded: Int, total: Int, publishFailed: Boolean = false)
         fun onGetImageSuccess(index: Int, image: Image?)
         fun onGetImageFailure(index: Int, error: String?)
     }
@@ -659,6 +673,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
             if (currentJob?.isActive != true) {
                 mFetcherJobMap[index] = launch {
                     runCatching {
+                        if (force) currentJob?.join()
                         mSemaphore.withPermit {
                             doInJob(index, force, skipHath)
                         }
@@ -680,12 +695,15 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
 
         fun launch(index: Int, force: Boolean = false) {
             check(index in 0 until size)
-            if (!isDownloadMode) synchronized(mFetcherJobMap) { doLaunchDownloadJob(index, force) }
             if (force) decoder.cancel(index)
-            decoder.launch(index)
+            synchronized(mFetcherJobMap) {
+                if (!isDownloadMode) doLaunchDownloadJob(index, force)
+                decoder.launch(index, force && !isDownloadMode, mFetcherJobMap[index])
+            }
         }
 
         private suspend fun doInJob(index: Int, force: Boolean, skipHath: Boolean) {
+            val refreshArchive = force && DownloadStorage.isCompletedArchive(galleryInfo.gid)
             val previousPToken: String?
             val pToken: String
             pTokenLock.withLock {
@@ -695,9 +713,9 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 pToken = getPToken(index) ?: return updatePageState(index, STATE_FAILED, PTOKEN_FAILED_MESSAGE)
                 previousPToken = getPToken(index - 1)
 
-                mOldDownloadDir?.let { oldDir ->
+                if (!refreshArchive && (mOldDownloadDir != null || mSpiderInfo.upgradeFrom != null)) {
                     (mOldHashMap?.get(pToken) ?: mOldHashMap?.get(pToken.take(10)))?.let { oldIndex ->
-                        if (mSpiderDen.copyFromUniFileToDownloadDir(oldDir, oldIndex, index) || mSpiderInfo.upgradeFrom?.let { mSpiderDen.copyFromArchive(it, oldIndex, index) } == true) {
+                        if (mOldDownloadDir?.let { mSpiderDen.copyFromUniFileToDownloadDir(it, oldIndex, index) } == true || mSpiderInfo.upgradeFrom?.let { mSpiderDen.copyFromArchive(it, oldIndex, index) } == true) {
                             return updatePageState(index, STATE_FINISHED)
                         }
                     }
@@ -770,7 +788,7 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                     val targetImageUrl: String?
                     val referer: String?
 
-                    if (Settings.getDownloadOriginImage(mSpiderDen.downloadDir != null) && originImageUrl != null) {
+                    if (Settings.getDownloadOriginImage(refreshArchive || mSpiderDen.downloadDir != null) && originImageUrl != null) {
                         if (retries == 1 && skipHathKey != null) {
                             originImageUrl += if ("?" in originImageUrl!!) {
                                 "&nl=$skipHathKey"
@@ -790,16 +808,21 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                     checkNotNull(targetImageUrl)
 
                     repeat(3) { times ->
+                        var archivePageReceived = false
                         runCatching {
                             Log.d(WORKER_DEBUG_TAG, "Start download image $index attempt #$times")
-                            val success = withTimeout(downloadTimeout) {
-                                mSpiderDen.makeHttpCallAndSaveImage(
-                                    index,
-                                    targetImageUrl,
-                                    referer,
-                                ) { contentLength: Long, receivedSize: Long, bytesRead: Int ->
-                                    notifyPageDownload(index, contentLength, receivedSize, bytesRead)
-                                }
+                            val success = mSpiderDen.makeHttpCallAndSaveImage(
+                                index,
+                                targetImageUrl,
+                                referer,
+                                refreshArchive,
+                                downloadTimeout,
+                                onArchivePage = { name, page ->
+                                    archivePageReceived = true
+                                    decoder.showAndSaveArchivePage(index, name, page)
+                                },
+                            ) { contentLength, receivedSize, bytesRead ->
+                                notifyPageDownload(index, contentLength, receivedSize, bytesRead)
                             }
 
                             check(success)
@@ -807,7 +830,8 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                             updatePageState(index, STATE_FINISHED)
                             return
                         }.onFailure {
-                            mSpiderDen.remove(index)
+                            if (archivePageReceived) throw it
+                            if (!refreshArchive) mSpiderDen.remove(index)
                             Log.d(WORKER_DEBUG_TAG, "Download image $index attempt #$times failed")
                             error = when (it) {
                                 is TimeoutCancellationException -> ERROR_TIMEOUT
@@ -836,21 +860,51 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                 }
             }
 
-            fun launch(index: Int) {
+            suspend fun showAndSaveArchivePage(index: Int, name: String, page: UniFile) {
+                val context = currentCoroutineContext()
+                val source = object : UniFileSource {
+                    override val source = page
+                    override fun close() {}
+                }
+                val image = mSemaphore.withPermit { Image.decode(source) }
+                var displayed = false
+                try {
+                    context.ensureActive()
+                    checkNotNull(image) { DECODE_ERROR }
+                    mSpiderDen.refreshArchivePage(index, name, page) {
+                        context.ensureActive()
+                        if (mReadReference > 0) {
+                            notifyGetImageSuccess(index, image)
+                            displayed = true
+                        }
+                    }
+                } finally {
+                    if (!displayed) image?.recycle()
+                }
+            }
+
+            fun launch(index: Int, force: Boolean, fetch: Job?) {
                 synchronized(mDecodeJobMap) {
                     val currentJob = mDecodeJobMap[index]
                     if (currentJob?.isActive != true) {
                         mDecodeJobMap[index] = launch {
-                            doInJob(index)
+                            doInJob(index, force, fetch)
                         }
                     }
                 }
             }
 
-            private suspend fun doInJob(index: Int) {
-                mFetcherJobMap[index]?.takeIf { it.isActive }?.join()
-                val src = try {
-                    mSpiderDen.getImageSource(index) ?: return
+            private suspend fun doInJob(index: Int, force: Boolean, fetch: Job?) {
+                fetch?.join()
+                // CBZ 刷新已从下载到的页面直接通知阅读器，避免换包后重复解压、解码。
+                if (force && DownloadStorage.isCompletedArchive(galleryInfo.gid)) return
+                val image = try {
+                    // 限制在途页面的内存占用，等待解码许可时不提前解压 CBZ。
+                    mSemaphore.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        val src = mSpiderDen.getImageSource(index) ?: return
+                        Image.decode(src)
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -858,7 +912,6 @@ class SpiderQueen private constructor(val galleryInfo: GalleryInfo) : CoroutineS
                     notifyGetImageFailure(index, READ_ERROR)
                     return
                 }
-                val image = mSemaphore.withPermit { Image.decode(src) }
                 runCatching {
                     currentCoroutineContext().ensureActive()
                 }.onFailure {

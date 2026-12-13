@@ -33,11 +33,11 @@ class RestoreDownloadPreference(context: Context, attrs: AttributeSet? = null) :
             val result = runSuspendCatching { DownloadMaintenance.run(restore = true) }
                 .onFailure { Log.e("RestoreDownloadPreference", "Cannot restore downloads", it) }.getOrNull()
             withUIContext {
-                if (result != null && result.restored > 0 && !DownloadManager.hasActiveDownloads()) DownloadManager.reloadFromDatabase()
+                if (result != null && result.changedDownloads > 0 && !DownloadManager.hasActiveDownloads()) DownloadManager.reloadFromDatabase()
                 val message = when {
                     result == null -> context.getString(R.string.settings_download_restore_failed)
-                    result.restored == 0 && result.failed == 0 && result.skipped == 0 && !result.stopped -> context.getString(R.string.settings_download_restore_not_found)
-                    else -> context.getString(R.string.settings_download_restore_report, result.restored, result.skipped, result.failed) +
+                    result.changedDownloads == 0 && result.failed == 0 && result.skipped == 0 && !result.stopped -> context.getString(R.string.settings_download_restore_not_found)
+                    else -> context.getString(R.string.settings_download_restore_report, result.added, result.repaired, result.skipped, result.failed) +
                         if (result.stopped) "\n" + context.getString(R.string.settings_download_maintenance_stopped) else ""
                 }
                 showTip(message)

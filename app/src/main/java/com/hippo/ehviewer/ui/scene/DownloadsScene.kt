@@ -254,10 +254,11 @@ class DownloadsScene :
     }
 
     private fun updateTitle() {
+        val label = mLabel ?: getString(R.string.download_all)
         val scope = if (offlineFilter != null || mType != -1) {
-            getString(R.string.download_filter)
+            "${getString(R.string.download_filter)} - $label"
         } else {
-            mLabel ?: getString(R.string.download_all)
+            label
         }
         setTitle(getString(R.string.scene_download_title, scope))
     }
@@ -519,9 +520,8 @@ class DownloadsScene :
                     val matches = gids.mapNotNullTo(ArrayList(gids.size), DownloadManager::getDownloadInfo)
                     mList = matches
                     mAdapter?.notifyDataSetChanged()
-                    if (resetScroll) mRecyclerView?.scrollToPosition(0)
+                    updateView(resetScroll)
                     resetScroll = false
-                    updateView()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -558,12 +558,14 @@ class DownloadsScene :
         }
     }
 
-    fun updateView() {
+    private fun updateView(resetScroll: Boolean = false) {
         mTip?.setText(if (offlineFilter == null) R.string.no_download_info else R.string.offline_filter_empty_results)
         if (mList.isNullOrEmpty()) {
             mViewTransition?.showView(1)
-        } else {
-            mViewTransition?.showView(0)
+        } else if (mViewTransition?.showView(0) == true || resetScroll) {
+            // 空结果没有可用的滚动锚点，重新显示列表时将首项对齐到内容顶部。
+            mRecyclerView?.stopScroll()
+            mLayoutManager?.scrollToPositionWithOffset(0, 0)
         }
     }
 
@@ -673,7 +675,7 @@ class DownloadsScene :
             var gidList: LongList? = null
             var downloadInfoList: MutableList<DownloadInfo>? = null
             val collectGid = position == 2 || position == 3 || position == 4 // Start, Stop, Delete
-            val collectDownloadInfo = position == 1 || position == 4 || position == 5 // Pin, Delete, Move
+            val collectDownloadInfo = position == 1 || position == 5 // Pin, Move
             if (collectGid) {
                 gidList = LongList()
             }
@@ -730,11 +732,7 @@ class DownloadsScene :
                         getString(R.string.download_remove_dialog_check_text),
                         Settings.removeImageFiles,
                     )
-                    val helper = DeleteRangeDialogHelper(
-                        downloadInfoList!!,
-                        gidList,
-                        builder,
-                    )
+                    val helper = DeleteRangeDialogHelper(gidList, builder)
                     builder.setTitle(R.string.download_remove_dialog_title)
                         .setPositiveButton(android.R.string.ok, helper)
                         .show()
@@ -1036,7 +1034,6 @@ class DownloadsScene :
     }
 
     private inner class DeleteRangeDialogHelper(
-        private val mDownloadInfoList: List<DownloadInfo>,
         private val mGidList: LongList,
         private val mBuilder: CheckBoxDialogBuilder,
     ) : DialogInterface.OnClickListener {
@@ -1052,9 +1049,7 @@ class DownloadsScene :
 
             val checked = mBuilder.isChecked
             Settings.putRemoveImageFiles(checked)
-            DownloadManager.deleteRangeDownload(mGidList, checked) { message ->
-                context?.let { AlertDialog.Builder(it).setMessage(message).setPositiveButton(android.R.string.ok, null).show() }
-            }
+            DownloadManager.deleteRangeDownload(mGidList, checked)
         }
     }
 

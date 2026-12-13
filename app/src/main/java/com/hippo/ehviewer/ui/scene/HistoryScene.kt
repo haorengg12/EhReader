@@ -74,11 +74,14 @@ import rikka.core.res.resolveColor
 @SuppressLint("NotifyDataSetChanged")
 class HistoryScene : ToolbarScene() {
     private var mRecyclerView: EasyRecyclerView? = null
+    private var currentAccount: String? = null
     private val mAdapter: HistoryAdapter by lazy {
         HistoryAdapter(object : DiffUtil.ItemCallback<HistoryInfo>() {
             override fun areItemsTheSame(oldItem: HistoryInfo, newItem: HistoryInfo): Boolean = oldItem.gid == newItem.gid
 
-            override fun areContentsTheSame(oldItem: HistoryInfo, newItem: HistoryInfo): Boolean = oldItem.gid == newItem.gid
+            override fun areContentsTheSame(oldItem: HistoryInfo, newItem: HistoryInfo): Boolean = oldItem.localFavorited == newItem.localFavorited &&
+                oldItem.onlineFavorited == newItem.onlineFavorited &&
+                oldItem.accountId == newItem.accountId
         })
     }
     private val mDownloadManager = DownloadManager
@@ -196,6 +199,15 @@ class HistoryScene : ToolbarScene() {
         mRecyclerView = null
     }
 
+    override fun onResume() {
+        super.onResume()
+        val account = EhDB.currentAccount()
+        if (account != currentAccount) {
+            currentAccount = account
+            mAdapter.notifyDataSetChanged()
+        }
+    }
+
     @SuppressLint("RtlHardcoded")
     override fun onNavigationClick() {
         toggleDrawer(GravityCompat.START)
@@ -242,11 +254,11 @@ class HistoryScene : ToolbarScene() {
         return true
     }
 
-    fun onItemLongClick(gi: GalleryInfo): Boolean {
+    private fun onItemLongClick(gi: HistoryInfo): Boolean {
         val context = requireContext()
         val activity = mainActivity ?: return false
         val downloaded = mDownloadManager.getDownloadState(gi.gid) != DownloadInfo.STATE_INVALID
-        val favourited = gi.favoriteSlot != -2
+        val favourited = gi.favoritedFor(currentAccount)
         val items = if (downloaded) {
             arrayOf<CharSequence>(
                 context.getString(R.string.read),
@@ -321,6 +333,7 @@ class HistoryScene : ToolbarScene() {
                             activity,
                             gi,
                             RemoveFromFavoriteListener(context),
+                            isLocal = !gi.onlineFavoritedFor(currentAccount),
                         )
                     } else {
                         // CommonOperations Actions
@@ -333,9 +346,8 @@ class HistoryScene : ToolbarScene() {
                     }
                     3 -> {
                         lifecycleScope.launchIO {
-                            val hi: HistoryInfo? = gi as? HistoryInfo
                             // DB Actions
-                            hi?.let { EhDB.deleteHistoryInfo(hi) }
+                            EhDB.deleteHistoryInfo(gi)
                             withUIContext {
                                 mAdapter.refresh()
                             }
@@ -437,8 +449,7 @@ class HistoryScene : ToolbarScene() {
         }
 
         override fun onBindViewHolder(holder: HistoryHolder, position: Int) {
-            val gi: GalleryInfo? = getItem(position)
-            gi ?: return
+            val gi = getItem(position) ?: return
             gi.thumb?.let {
                 holder.thumb.load(getThumbKey(gi.gid), gi.thumbUrl!!, hardware = false)
             }
@@ -464,7 +475,7 @@ class HistoryScene : ToolbarScene() {
             holder.downloaded.visibility =
                 if (mDownloadManager.containDownloadInfo(gi.gid)) View.VISIBLE else View.GONE
             holder.favourited.visibility =
-                if (gi.favoriteSlot != -2) View.VISIBLE else View.GONE
+                if (gi.favoritedFor(currentAccount)) View.VISIBLE else View.GONE
             // Update transition name
             ViewCompat.setTransitionName(
                 holder.thumb,

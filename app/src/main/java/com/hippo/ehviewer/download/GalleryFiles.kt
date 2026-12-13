@@ -17,8 +17,10 @@ internal interface GalleryFile {
     fun createFile(name: String): GalleryFile?
     fun createDirectory(name: String): GalleryFile?
     fun listFiles(): Array<GalleryFile>?
+    fun contentNames(): List<String>? = listFiles()?.mapNotNull { if (it.isDirectory || it.isSymbolicLink) null else it.name }
     fun canWrite(): Boolean
     fun delete(): Boolean
+    fun deleteDirectory(): Boolean
     fun renameTo(name: String): Boolean
     fun openInputStream(): InputStream
     fun openOutputStream(): OutputStream
@@ -69,9 +71,10 @@ internal class GalleryFiles(
     /** SAF 逐级定位/创建，禁止将带斜杠的相对路径当单个 document name。 */
     fun resolve(root: GalleryFile, path: String, createDirectories: Boolean = false): GalleryFile? {
         var current = root
+        if (root.isSymbolicLink) return null
         for (part in DownloadLayout.segments(path)) {
             current = current.findFile(part) ?: if (createDirectories) current.createDirectory(part) ?: return null else return null
-            if (current.name != part) return null
+            if (current.name != part || current.isSymbolicLink) return null
         }
         return current
     }
@@ -82,12 +85,29 @@ internal class GalleryFiles(
     }
 
     fun imageDirectory(gid: Long): GalleryFile? = load(gid)?.let { location ->
+        if (location.phase == "complete" && location.format == "cbz") return null
         val path = if (location.phase == "complete") location.dirname else location.tempPath
         path?.let { root(location)?.let { root -> resolve(root, it) } }
     }
 
-    fun archive(gid: Long): GalleryFile? = load(gid)?.takeIf { it.phase == "complete" && it.format == "cbz" }?.let { location ->
-        location.actualPath?.let { root(location)?.let { root -> resolve(root, it) } }
+    /** 整个读取过程与同画廊的换包操作互斥，使归档与校验清单属于同一版本。 */
+    fun <T> withArchive(gid: Long, action: (DownloadDirname, GalleryFile, GalleryFile) -> T): T? = withGalleryLock(gid) {
+        val location = load(gid)?.takeIf { it.phase == "complete" && it.format == "cbz" } ?: return@withGalleryLock null
+        val root = root(location) ?: throw IOException("Download permission lost")
+        val parent = resolve(root, location.dirname!!) ?: throw IOException("Missing gallery directory")
+        ArchivePageRefresh(parent, gid).recover { parseManifest(checkNotNull(location.manifest)) }
+        val archive = resolve(root, checkNotNull(location.actualPath)) ?: throw IOException("Missing completed archive")
+        action(location, parent, archive)
+    }
+
+    fun refreshArchivePage(gid: Long, index: Int, newName: String, page: GalleryFile, onPageReady: () -> Unit) {
+        withArchive(gid) { location, parent, _ ->
+            val manifest = parseManifest(checkNotNull(location.manifest))
+            check(manifest.size == location.expectedPages && readable(page))
+            ArchivePageRefresh(parent, gid).replace(manifest, index, newName, page, onPageReady) { updated ->
+                save(location.copy(manifest = updated.entries.joinToString("\n") { "${it.key}:${it.value}" }))
+            }
+        } ?: error("Gallery is no longer a completed archive")
     }
 
     fun prepare(gid: Long, category: Int, rootUri: String?, cbz: Boolean): GalleryFile = withGalleryLock(gid) {
@@ -129,11 +149,14 @@ internal class GalleryFiles(
         check(pages > 0)
         if (location.phase == "complete") {
             check(verify(location)) { "Completed content is missing or damaged" }
-            cleanupTemporary(location)
+            location.tempPath?.let { path -> root(location)?.let { resolve(it, path) } }?.let {
+                cleanupTemporary(GalleryDirectory(it), onStage)
+            }
             return@withGalleryLock
         }
         val root = root(location) ?: throw IOException("Download permission lost")
         val temporary = location.tempPath?.let { resolve(root, it) } ?: throw IOException("Missing temporary content")
+        val cleanup = GalleryDirectory(temporary)
         onStage("validate pages")
         // SAF 文件名查询可能跨进程。只列举一次，后续写入复用已识别的文件。
         val entries = temporary.listFiles() ?: throw IOException("Cannot enumerate temporary pages")
@@ -183,8 +206,7 @@ internal class GalleryFiles(
         } else {
             files.forEach { (name, source) ->
                 checkActive()
-                val target = parent.findFile(name) ?: parent.createFile(name) ?: throw IOException("Cannot create image")
-                check(target.name == name)
+                val target = imageTarget(parent, name, manifest.getValue(name))
                 if (runCatching { target.openInputStream().use(GalleryArchive::digest) }.getOrNull() != manifest[name]) {
                     source.openInputStream().use { input -> target.openOutputStream().use { input.copyTo(it) } }
                 }
@@ -200,10 +222,73 @@ internal class GalleryFiles(
         checkActive()
         onStage("commit")
         commit(location)
-        // 仅在位置提交后清理本次任务的已知文件，未知内容保持原样。
-        onStage("clean temporary pages")
-        files.values.forEach { it.delete() }
-        if (temporary.listFiles()?.isEmpty() == true) temporary.delete()
+        cleanupTemporary(cleanup, onStage)
+    }
+
+    /** 旧版 SAF 可能将 .jpeg 创建为零字节的 .jpg。只接续空占位或内容已匹配的别名，保留其他文件。 */
+    private fun imageTarget(parent: GalleryFile, name: String, digest: String): GalleryFile {
+        parent.findFile(name)?.let { return it }
+        val alias = if (name.endsWith(".jpeg")) parent.findFile(name.removeSuffix(".jpeg") + ".jpg") else null
+        if (alias != null) {
+            check(!alias.isDirectory && !alias.isSymbolicLink) { "Conflicting image for $name" }
+            val empty = alias.openInputStream().use { it.read() == -1 }
+            check(empty || alias.openInputStream().use(GalleryArchive::digest) == digest) { "Conflicting image for $name" }
+            check(alias.renameTo(name) && alias.name == name) { "Cannot restore image name $name" }
+            return alias
+        }
+        val target = parent.createFile(name) ?: throw IOException("Cannot create image $name")
+        if (target.name != name && !(target.renameTo(name) && target.name == name)) {
+            val actual = target.name
+            target.delete()
+            throw IOException("Cannot create image $name with its exact name (provider returned $actual)")
+        }
+        return target
+    }
+
+    /** 备份不携带目录授权。只读核对当前根下的原成品，不执行换包恢复、创建目录或清理临时文件。 */
+    fun reconnectImported(
+        gid: Long,
+        selectedRoot: () -> String?,
+        matchesMarker: (GalleryFile, DownloadDirname) -> Boolean,
+        checkActive: () -> Unit,
+        quickOnly: Boolean = false,
+    ): Int? = withGalleryLock(gid) {
+        val old = load(gid)?.takeIf { it.rootUri == null && it.phase == "complete" } ?: return@withGalleryLock null
+        val uri = selectedRoot() ?: throw IOException("No authorized download root")
+        val candidate = old.copy(rootUri = uri, tempPath = null, lastError = null)
+        val root = root(candidate) ?: throw IOException("Download root unavailable")
+        val directory = resolve(root, candidate.dirname!!)
+        if (directory == null) {
+            if (quickOnly) return@withGalleryLock null
+            throw IOException("Imported gallery not found")
+        }
+        check(directory.isDirectory && candidate.actualPath != null)
+        val raw = checkNotNull(candidate.manifest)
+        val matched = matchesMarker(directory, candidate)
+        if (!matched && quickOnly) return@withGalleryLock null
+        val names = directory.contentNames() ?: throw IOException("Cannot enumerate imported gallery")
+        val content = names.filter { it == "$gid.cbz" || DownloadLayout.pagePattern.matches(it) }
+        val archive = candidate.format == "cbz"
+        check(candidate.expectedPages > 0 && raw.count { it == '\n' } + 1 == candidate.expectedPages)
+        val expected = if (archive) listOf("$gid.cbz") else raw.lineSequence().map { it.substringBefore(':') }.toList()
+        if (!archive) GalleryArchive.validateNames(expected)
+        check(content.sorted() == expected) { "Imported gallery files do not match" }
+        // 正式身份匹配时只读目录元数据。缺少可靠标记时才打开成品核对摘要。
+        if (!matched) {
+            val manifest = parseManifest(raw)
+            check(manifest.size == candidate.expectedPages)
+            for (name in expected) {
+                checkActive()
+                val file = resolve(directory, name) ?: throw IOException("Missing imported file")
+                file.openInputStream().use { input ->
+                    if (archive) check(GalleryArchive.manifest(input) == manifest) else check(GalleryArchive.digest(input) == manifest[name])
+                }
+            }
+        }
+        checkActive()
+        check(selectedRoot() == uri && load(gid) == old) { "Download location changed during verification" }
+        commit(candidate)
+        candidate.expectedPages
     }
 
     fun verify(location: DownloadDirname): Boolean = runCatching {
@@ -211,8 +296,10 @@ internal class GalleryFiles(
         check(manifest.size == location.expectedPages)
         val root = root(location) ?: return false
         if (location.format == "cbz") {
-            val file = location.actualPath?.let { resolve(root, it) } ?: return false
-            file.openInputStream().use(GalleryArchive::manifest) == manifest
+            withArchive(location.gid) { current, _, file ->
+                current.rootUri == location.rootUri && current.actualPath == location.actualPath && current.manifest == location.manifest &&
+                    file.openInputStream().use(GalleryArchive::manifest) == manifest
+            } == true
         } else {
             val dir = location.actualPath?.let { resolve(root, it) } ?: return false
             manifest.all { (name, digest) -> dir.findFile(name)?.openInputStream()?.use(GalleryArchive::digest) == digest }
@@ -233,9 +320,9 @@ internal class GalleryFiles(
         runCatching { plan.delete() }.isSuccess
     }
 
-    private fun cleanupTemporary(location: DownloadDirname) {
-        val temporary = location.tempPath?.let { path -> root(location)?.let { resolve(it, path) } } ?: return
-        location.manifest?.let(::parseManifest)?.keys.orEmpty().forEach { temporary.findFile(it)?.delete() }
-        if (temporary.listFiles()?.isEmpty() == true) temporary.delete()
+    /** 成品提交后整目录清理；提供方拒绝删除时保留完成状态，重复完成时可重试。 */
+    private fun cleanupTemporary(directory: GalleryDirectory, onStage: (String) -> Unit) {
+        onStage("clean temporary directory")
+        if (!directory.delete()) onStage("temporary directory cleanup pending")
     }
 }

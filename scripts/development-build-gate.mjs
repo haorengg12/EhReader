@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { REPO, validateCandidateEvent } from './release.mjs';
+import { originalVersionPush } from './ci.mjs';
 
 const workflow = '.github/workflows/ci.yml';
 
@@ -38,15 +39,16 @@ export function inspectDevelopmentRun(run, jobs, sha) {
 export function validateLivePR(pr, event) {
     assert.equal(pr.state, 'open', 'PR is no longer open');
     assert.equal(pr.merged, false, 'PR was already merged');
-    validateCandidateEvent({ ...event, pull_request: pr }, 'pull_request', event.pull_request.head.sha);
+    const mode = validateCandidateEvent({ ...event, pull_request: pr }, 'pull_request', event.pull_request.head.sha);
+    assert.equal(mode, validateCandidateEvent(event, 'pull_request', event.pull_request.head.sha), 'PR marker changed');
     assert.equal(pr.base.sha, event.pull_request.base.sha, 'PR base changed; refresh the branch and checks');
 }
 
 /** 只读轮询；最新运行或最新尝试失败不会回退复用旧成功，超时仍阻止合并。 */
-export async function waitForDevelopmentBuild({ event, api, sleep = setTimeout, now = Date.now,
+export async function waitForDevelopmentBuild({ event, api, readPush = originalVersionPush, sleep = setTimeout, now = Date.now,
     timeoutMs = 30 * 60 * 1000, intervalMs = 15000, report = console.log }) {
     const sha = event.pull_request.head.sha;
-    validateCandidateEvent(event, 'pull_request', sha);
+    const mode = validateCandidateEvent(event, 'pull_request', sha);
     assert(Number.isSafeInteger(event.number) && event.number > 0, 'PR number is required');
     const deadline = now() + timeoutMs;
     while (now() < deadline) {
@@ -59,6 +61,20 @@ export async function waitForDevelopmentBuild({ event, api, sleep = setTimeout, 
             const status = inspectDevelopmentRun(run, jobs, sha);
             report(`Development build ${run.id} attempt ${run.run_attempt}: ${status}`);
             if (status === 'success') {
+                const original = readPush(sha);
+                if (mode === 'sync') {
+                    assert.equal(original.path, 'build', 'Only a patch build can authorize a non-release sync');
+                    const tags = jobs.filter(job => job.name === 'Development Tag');
+                    assert(tags.length === 1 && tags[0].run_id === run.id && tags[0].head_sha === sha &&
+                        tags[0].status === 'completed' && tags[0].conclusion === 'success', 'Missing successful Development Tag');
+                } else {
+                    assert.equal(original.path, 'official', 'A patch build cannot authorize an official release');
+                }
+                if (run.event === 'workflow_dispatch') {
+                    assert.equal(run.display_title, `EhReader workflow_dispatch ${original.base}`, 'Repair base mismatch');
+                } else {
+                    assert.equal(original.sha, sha, 'A same-version fix requires a verified repair build');
+                }
                 // 证据读取过程中重跑或新运行开始时重新等待，禁止沿用先前状态。
                 const current = await api(`actions/runs/${run.id}`);
                 if (current.run_attempt !== run.run_attempt || current.status !== 'completed' || current.conclusion !== 'success') {

@@ -24,6 +24,9 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 
+internal val File.isSymbolicLink: Boolean
+    get() = File(parentFile?.canonicalFile, name).absoluteFile != canonicalFile
+
 internal class RawFile(parent: UniFile?, var mFile: File) : UniFile(parent) {
     override fun createFile(displayName: String): UniFile? {
         val target = File(mFile, displayName)
@@ -90,7 +93,7 @@ internal class RawFile(parent: UniFile?, var mFile: File) : UniFile(parent) {
     override fun subFile(displayName: String): UniFile = RawFile(this, File(mFile, displayName))
 
     override fun delete(): Boolean {
-        deleteContents(mFile)
+        if (mFile.isDirectory && !mFile.isSymbolicLink && !deleteContents(mFile)) return false
         return mFile.delete()
     }
 
@@ -155,7 +158,7 @@ internal class RawFile(parent: UniFile?, var mFile: File) : UniFile(parent) {
             var success = true
             if (files != null) {
                 for (file in files) {
-                    if (file.isDirectory) {
+                    if (file.isDirectory && !file.isSymbolicLink) {
                         success = success and deleteContents(file)
                     }
                     if (!file.delete()) {

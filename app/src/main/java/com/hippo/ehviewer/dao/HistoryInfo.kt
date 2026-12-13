@@ -27,6 +27,19 @@ class HistoryInfo() : BaseGalleryInfo() {
     @ColumnInfo(name = "TIME")
     var time: Long = 0
 
+    @ColumnInfo(name = "LOCAL_FAVORITED")
+    var localFavorited: Boolean = false
+
+    @ColumnInfo(name = "ONLINE_FAVORITED")
+    var onlineFavorited: Boolean = false
+
+    @ColumnInfo(name = "ACCOUNT_ID")
+    var accountId: String? = null
+
+    fun onlineFavoritedFor(account: String?): Boolean = onlineFavorited && accountId == account
+
+    fun favoritedFor(account: String?): Boolean = localFavorited || onlineFavoritedFor(account)
+
     constructor(galleryInfo: GalleryInfo) : this() {
         gid = galleryInfo.gid
         token = galleryInfo.token

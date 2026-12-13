@@ -26,6 +26,7 @@ import androidx.preference.Preference
 import com.hippo.ehviewer.AppConfig
 import com.hippo.ehviewer.R
 import com.hippo.ehviewer.Settings
+import com.hippo.ehviewer.download.DownloadMaintenance
 import com.hippo.ehviewer.ui.keepNoMediaFileStatus
 import com.hippo.ehviewer.ui.scene.BaseScene
 import com.hippo.unifile.UniFile
@@ -44,11 +45,7 @@ class DownloadFragment : BasePreferenceFragment() {
             )
             val uniFile = UniFile.fromTreeUri(requireActivity(), treeUri)
             if (uniFile != null) {
-                Settings.putDownloadLocation(uniFile)
-                lifecycleScope.launchNonCancellable {
-                    keepNoMediaFileStatus()
-                }
-                onUpdateDownloadLocation()
+                selectDownloadLocation(uniFile)
             } else {
                 showTip(
                     R.string.settings_download_cant_get_download_location,
@@ -88,6 +85,15 @@ class DownloadFragment : BasePreferenceFragment() {
         mDownloadLocation = null
     }
 
+    private fun selectDownloadLocation(directory: UniFile) {
+        Settings.putDownloadLocation(directory)
+        onUpdateDownloadLocation()
+        lifecycleScope.launchNonCancellable {
+            keepNoMediaFileStatus()
+            DownloadMaintenance.reconnectImported()
+        }
+    }
+
     private fun onUpdateDownloadLocation() {
         val file = Settings.downloadLocation
         if (mDownloadLocation != null) {
@@ -113,11 +119,7 @@ class DownloadFragment : BasePreferenceFragment() {
                     .setNeutralButton(R.string.settings_download_reset_location) { _, _ ->
                         val uniFile = UniFile.fromFile(AppConfig.getDefaultDownloadDir())
                         if (uniFile != null) {
-                            Settings.putDownloadLocation(uniFile)
-                            lifecycleScope.launchNonCancellable {
-                                keepNoMediaFileStatus()
-                            }
-                            onUpdateDownloadLocation()
+                            selectDownloadLocation(uniFile)
                         } else {
                             showTip(
                                 R.string.settings_download_cant_get_download_location,
