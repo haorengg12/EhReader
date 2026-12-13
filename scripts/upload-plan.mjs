@@ -49,7 +49,7 @@ export function planUpload({ previous, current, localPrevious, base, sha, master
         component, expectedComponent: expected, requiresConfirmation,
         defaultChoice: requiresConfirmation ? `按远端正常规则执行（第${component}位，${route === 'official' ? '正式发布' : '开发构建'}）` : undefined,
         ci: route === 'save' ? 'quality' : 'debug',
-        afterCI: route === 'official' ? 'github-auto-merge-release' : 'report-only',
+        afterCI: route === 'official' ? 'github-auto-merge-release' : route === 'build' ? 'tag-and-report' : 'report-only',
         releaseMarker: route === 'official' ? `<!-- ehreader-release ${sha} -->` : undefined };
 }
 

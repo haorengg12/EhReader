@@ -1,6 +1,6 @@
 # 版本与发布规范 — V3.1
 
-本文件是版本号、构建分流、签名、Tag 和 Release 的权威来源。2026-12-12 更新目标规则。授权及原生 Auto-merge 边界见[仓库管理](REPOSITORY_WORKFLOW.md)，执行前核对[部署与验收状态](#部署与验收状态)。
+本文件是版本号、构建分流、签名、Tag 和 Release 的权威来源。2026-12-13 更新目标规则。授权及原生 Auto-merge 边界见[仓库管理](REPOSITORY_WORKFLOW.md)，执行前核对[部署与验收状态](#部署与验收状态)。
 
 ## 按版本位置分流（目标规则）
 
@@ -11,7 +11,7 @@
 | 最高变化位 | 上传目标 | 后续动作 |
 | --- | --- | --- |
 | 第一位、第二位 | develop | 确认最终版本且明确授权本次上传后，助手创建同仓库 develop → master PR 并开启原生 Auto-merge。GitHub 等待同 SHA 的完整 Debug 构建及全部必需检查通过后以 Merge commit 合并，随后基于实际合并提交正式构建、签名、打 Tag 和发布，无需二次合并确认 |
-| 第三位 | develop | 运行基础检查及完整架构 Debug 构建，汇报结果和附件后结束 |
+| 第三位 | develop | 基础检查及完整架构 Debug 构建成功后创建独立 Tag，汇报标签和附件。默认不合并，不创建 Release |
 | 第四位 | 本地 develop | 新交付默认自动加 1，按要求生成 ARM64 Debug，交付后结束 |
 | 不升版 | 获准后 develop | 同一三段版本且安装编号相同，仅运行基础检查。发行修复另按下文核验原始基准 |
 
@@ -47,13 +47,19 @@ Basic quality 在 develop 推送、目标为 develop 或 master 的 PR 和明确
 
 ### 开发 Tag、失败与重复事件
 
-仅第一、二位正式发行创建 `v` 加三段版本号的 Tag。第三位、第四位、普通保存和独立快照均不创建 Tag。保留历史 Tag。
+第一、二位仅在正式发行时创建 Tag。第三位由 `Development Tag` 在同一 develop 提交的 Basic quality 和 Development Debug 成功后创建轻量标签（如 `v1.9.1`），指向实际构建提交。标签仅提供源码快照，APK 和报告保留在 Actions。不生成 Release、草稿或发行说明，不改变 Latest。第四位、普通保存、PR 和独立快照均不创建 Tag。
+
+仅标签任务有开发 CI 的写权限。重跑复核同名引用，同一提交可复用，不同提交拒绝覆盖。旧规则下漏建的第三位标签可用原始升版前的 `base_sha` 在 develop 执行 `repair_debug=true`，先追溯实际升版推送，再完整构建和打标签。已有标签不随同版本后续保存移动。
+
+### 第三位非发行同步
+
+仅用户明确授权合并时，使用同仓库 develop → master PR，正文单独写 `<!-- ehreader-sync 完整headSHA -->`，不可同时写发行标记。先完成标签任务。保留 Basic quality 与 Release readiness 保护。后者核对 master 基准、第三位升版、未发行、同 SHA 独立标签和真实 develop 构建（含标签任务），并核对最新 PR 意图。通过后以 Merge commit 合并。该路径不使用正式签名，不进入正式发布任务。发行路径仍须使用唯一匹配的发行标记并满足全部正式门禁。
 
 同一 SHA 的临时失败可按现有恢复规则重跑；源码修复产生新 SHA 后须重新验证，并明确原始升版基准，不能因同版本而静默跳过构建。修复后的自动合并必须覆盖重新核验的最终内容和权限。正式 Tag/Release 恢复规则见下文。
 
 ### 部署与验收状态
 
-**2026-12-12 本地脚本与工作流已更新，远端待部署验证。** [版本判断](../../scripts/version-policy.mjs)和[上传计划](../../scripts/upload-plan.mjs)区分正式发布、开发构建、本地测试和独立快照。[开发 CI](../../scripts/ci.mjs)、[构建证明](../../scripts/development-build-gate.mjs)和[正式发行](../../scripts/release.mjs)共同核对实际升版位与提交。以下为历史记录。
+**2026-12-13 已在 develop 验证 1.9.1 的基础检查和完整 Debug 构建。独立开发标签与非发行同步的本次线上结果以 Actions 记录为准。** [版本判断](../../scripts/version-policy.mjs)和[上传计划](../../scripts/upload-plan.mjs)区分正式发布、开发构建、本地测试和独立快照。[开发 CI](../../scripts/ci.mjs)、[构建证明](../../scripts/development-build-gate.mjs)和[正式发行](../../scripts/release.mjs)共同核对实际升版位与提交。以下为历史记录。
 
 2026-11-14 当时本地版本为 1.8.16 / 10818，第三位快照已推送 develop-25f826，源 SHA dde7a14ff8b3e241e5c23a28260404b3f65f6b40；远端 develop 未变化，对该 SHA 查询到 0 个 Actions 运行，未创建 PR/Tag/Release。证据见工作区 [快照验证](../../../temp/2026-11-14-upload-1.8.16/remote-verification.json)。此前 1.8.15.2 / 10817 是历史本地测试版，不再是当前配置。
 
@@ -81,7 +87,7 @@ Basic quality 在 develop 推送、目标为 develop 或 master 的 PR 和明确
 
 - `app/build.gradle.kts` 中的 `versionName` 是升版时唯一需要维护的版本值，`versionCode` 由[安装编号规则](#安装编号规则)动态计算。逻辑版本分四段，develop 上传目标和正式版使用三段，本地 Debug 可使用正数第四段，源码快照保留原版本，第四段为 0 时省略。
 - 普通维护保留版本。交付本地测试包时按[比较基准与合法性](#比较基准与合法性)准备版本。上传目标版本不明确时只问缺少的信息。最终版本确认、测试安排和上传授权沿用[开发流程](DEVELOPMENT_FLOW.md)；不能从沉默、构建成功或普通本地提交推断发布许可。
-- Release readiness 仅接受同仓库 develop → master 的精确 PR head，核对三段版本、第一或第二位提升、该提交的发行资格、未用 Tag、严格递增安装编号及四项签名配置；等待同 SHA 的 develop 构建成功，但不重复构建、不创建 Tag 或 Release。合并后完整正式构建、签名和资产校验仍须通过。
+- Release readiness 仅接受同仓库 develop → master 的精确 PR head。[非发行同步](#第三位非发行同步)独立检查。正式发行核对三段版本、第一或第二位提升、该提交的发行资格、未用 Tag、严格递增安装编号及四项签名配置；等待同 SHA 的 develop 构建成功，但不重复构建、不创建 Tag 或 Release。合并后完整正式构建、签名和资产校验仍须通过。
 
 ### 安装编号规则
 
@@ -113,7 +119,7 @@ Basic quality 在 develop 推送、目标为 develop 或 master 的 PR 和明确
 - 使用一条 master 流水线完成构建、创建 Tag、上传、发布，不依赖“该流水线新建 Tag 再触发另一条流水线”才能继续发布。
 - 同一版本使用互斥或等效并发控制；已公开版本不得覆盖。工作流设置 queue: max 和 cancel-in-progress: false 保留等待运行；不依赖排队顺序保证正确，运行时重新检查已发布最大版本，较旧版本拒绝发布。
 - 重跑时先核对现有 Tag 目标和 Release 状态。相同 SHA 的未完成草稿可恢复；已完整公开则验证后结束；同名 Tag 指向其他 SHA 时直接失败，不强行移动。
-- 创建正式 Tag 后上传失败可暂时只有草稿或待完成状态；一个正式 Tag 最终对应一个 Release，不为满足数量要求公开失败产物。不再创建新的开发 Tag。
+- 创建正式 Tag 后上传失败可暂时只有草稿或待完成状态；一个正式 Tag 最终对应一个 Release，不为满足数量要求公开失败产物。独立开发 Tag 不对应 Release。
 
 ## 失败恢复
 
@@ -130,8 +136,8 @@ Basic quality 在 develop 推送、目标为 develop 或 master 的 PR 和明确
 以下描述本地实现；远端部署及验收仍按上文分别核实。
 
 - `.github/workflows/ci.yml` 在 develop 前三位升版时运行 Debug 构建。推送运行标题记录事件的 `before`，补构建标题记录 `base_sha`。同版本修复沿同仓库、同分支、同 SHA 的实际推送逐次回查到首次升版。缺少记录或基准不匹配时中止，不能自选更早的提交把第三位构建变成正式发布。
-- `.github/workflows/release-readiness.yml`：仅目标 master 的 PR 运行 `Release readiness`，在合并前核对版本、签名配置及同 SHA develop 构建证明。独立工作流避免 develop push 上的 skipped 同名检查干扰必需检查结果。
-- `.github/workflows/releases.yml`：仅已合并 PR 事件，核对同仓库 develop 来源、master 目标；固定 merge_commit_sha。直接 push master、手动触发、push Tag 不发布。GitHub 的已合并 PR 事件用于区分真正合并与普通推送。
+- `.github/workflows/release-readiness.yml`：仅目标 master 的 PR 运行 `Release readiness`，在合并前核对标记、版本及同 SHA develop 构建证明，按用途核对正式签名配置或独立开发标签。独立工作流避免 develop push 上的 skipped 同名检查干扰必需检查结果。
+- `.github/workflows/releases.yml`：仅正式发行标记的已合并 PR 运行发行任务，核对同仓库 develop 来源、master 目标；固定 merge_commit_sha。直接 push master、手动触发、push Tag 不发布。GitHub 的已合并 PR 事件用于区分真正合并与普通推送。
 - `scripts/release.mjs`：合并前只读 readiness、合并后版本/事件门禁、包校验、源码附件、Release 草稿和远端附件散列核验。`scripts/release.test.mjs` 验证误触发和版本冲突边界。`scripts/native-sources.mjs` 从每个 ABI 的 CMakeCache 找到隔离的 Nettle 源码，比较实际源码散列后打包，禁止回退到共享旧目录。
 - 正式 CI 所需 repository Secrets：EHREADER_KEYSTORE_BASE64、EHREADER_STORE_PASSWORD、EHREADER_KEY_ALIAS、EHREADER_KEY_PASSWORD。私钥使用 v0.1.0 的同一 EhReader 密钥，不能重新生成另一把；证书 SHA-256 固定在发布脚本。仅在获准时将密钥配置到 GitHub，禁止写入 Git 或输出密码。
 - 工作流临时解码 keystore 到 runner.temp，权限 600，构建结束删除；不缓存正式构建，凭据只传给签名构建步骤。

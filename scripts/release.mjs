@@ -43,10 +43,16 @@ export function validateEvent(event, eventName, sha) {
 
 /** PR 正文固定审核时的版本提交，分支更新后旧标记失效。 */
 const releaseMarker = /<!-- ehreader-release ([a-f0-9]{40}) -->/g;
+function candidateMode(pr) {
+    const markers = [...(pr.body ?? '').matchAll(/<!-- ehreader-(release|sync) ([a-f0-9]{40}) -->/g)];
+    assert.equal(markers.length, 1, 'Expected exactly one release or sync head marker in the PR body');
+    const [, mode, head] = markers[0];
+    assert.equal(head, pr.head.sha, 'PR marker does not match current head SHA');
+    return mode;
+}
+
 export function validateReleaseHead(pr) {
-    const matches = [...(pr.body ?? '').matchAll(releaseMarker)];
-    assert.equal(matches.length, 1, 'Expected exactly one release head marker in the PR body');
-    assert.equal(matches[0][1], pr.head.sha, 'Release marker does not match current head SHA');
+    assert.equal(candidateMode(pr), 'release', 'A sync marker cannot authorize publication');
 }
 
 /** 合并前只接受同仓库 develop → master 的候选提交；此检查不具有发布能力。 */
@@ -62,7 +68,16 @@ export function validateCandidateEvent(event, eventName, sha) {
     assert.equal(pr.base.ref, 'master');
     assert.match(pr.head.sha, /^[a-f0-9]{40}$/);
     assert.equal(sha, pr.head.sha, 'Readiness must check the exact PR head');
-    validateReleaseHead(pr);
+    return candidateMode(pr);
+}
+
+/** 非发行同步只能合入已打独立标签的第三位版本，且标签必须指向当前 PR head。 */
+export function validatePatchSync({ previous, current, sha, tagSha, hasRelease, history }) {
+    assert.equal(current.name.split('.').length, 3);
+    assert.equal(versionPath(previous, current), 'build', 'Sync requires a patch above master');
+    assert.equal(tagSha, sha, 'Sync needs an exact development tag at the PR head');
+    assert(!hasRelease, 'Development tags cannot have a Release');
+    validateHistory(current, history, sha);
 }
 
 /** 候选版本不得复用任何现有 Tag 或已公开版本；只有正式合并事件可以恢复同提交发行。 */
@@ -123,7 +138,8 @@ function verifyPublished(state) {
 function inspect({ candidate = false } = {}) {
     const sha = git('rev-parse', 'HEAD');
     const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-    if (candidate) validateCandidateEvent(event, process.env.GITHUB_EVENT_NAME, sha);
+    let mode;
+    if (candidate) mode = validateCandidateEvent(event, process.env.GITHUB_EVENT_NAME, sha);
     else validateEvent(event, process.env.GITHUB_EVENT_NAME, sha);
     git('fetch', 'origin', 'master', '--tags');
     if (!candidate) git('merge-base', '--is-ancestor', sha, 'origin/master');
@@ -137,6 +153,15 @@ function inspect({ candidate = false } = {}) {
         return { ...old, sha: oldSha, formal: !r.prerelease };
     });
     const tagExists = git('tag', '--list', version.tag) === version.tag;
+    if (mode === 'sync') {
+        const base = event.pull_request.base.sha;
+        assert.match(base, /^[a-f0-9]{40}$/);
+        git('merge-base', '--is-ancestor', base, sha);
+        validatePatchSync({ previous: parseAppVersion(git('show', `${base}:app/build.gradle.kts`)),
+            current: version, sha, tagSha: tagExists && git('rev-parse', `refs/tags/${version.tag}`),
+            hasRelease: all.some(r => r.tag_name === version.tag), history });
+        return { ...version, sha, mode };
+    }
     if (candidate) validateCandidateVersion(version, history, sha, tagExists);
     else validateHistory(version, history, sha);
     if (tagExists) assert.equal(git('rev-parse', `${version.tag}^{commit}`), sha, 'Tag target conflict');
@@ -281,8 +306,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const command = process.argv[2];
     if (command === 'readiness') {
         const state = inspect({ candidate: true });
-        assert.equal(process.env.SIGNING_CONFIGURED, 'true', 'Configure all four EHREADER signing Secrets before merging to master.');
-        const message = `Release readiness: ${state.tag} (${state.code}), candidate ${state.sha}. No Tag or Release was created.`;
+        if (state.mode !== 'sync') assert.equal(process.env.SIGNING_CONFIGURED, 'true', 'Configure all four EHREADER signing Secrets before releasing.');
+        const message = `${state.mode === 'sync' ? 'Non-release sync' : 'Release readiness'}: ${state.tag} (${state.code}), candidate ${state.sha}. No Tag or Release was created.`;
         console.log(message);
         if (process.env.GITHUB_STEP_SUMMARY) writeFileSync(process.env.GITHUB_STEP_SUMMARY, `${message}\n`, { flag: 'a' });
     } else if (command === 'preflight') {

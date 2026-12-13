@@ -1,7 +1,7 @@
 // Copyright (C) 2026 haorengg12. SPDX-License-Identifier: GPL-3.0-only
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { originalVersionPush, planCI, REPOSITORY } from './ci.mjs';
+import { ensurePatchTag, originalVersionPush, planCI, REPOSITORY } from './ci.mjs';
 import { planSnapshot, planUpload } from './upload-plan.mjs';
 import { parseAppVersion, versionPath, compareVersions, validateOfficialVersion } from './version-policy.mjs';
 import { execFileSync } from 'node:child_process';
@@ -52,6 +52,39 @@ test('develop 前三位均打包，不升版仅基础检查，四段版本拒绝
     assert.equal(plan(push(),'1.8.15','1.8.16').path, 'build');
     for (const current of ['1.8.15.1','1.9.16.1','2.9.16.1']) assert.throws(() => plan(push(),'1.8.15',current), /three components/);
 });
+test('第三位按已构建 SHA 创建独立 Tag，重复执行不改写，前缀相同的其他标签不影响', () => {
+    const patch = plan(push(), '1.9.0.1', '1.9.1');
+    const refs = [{ ref: 'refs/tags/v1.9.10', object: { type: 'commit', sha: before } }];
+    const api = (path, data) => {
+        if (!data) {
+            assert.equal(path, 'git/matching-refs/tags/v1.9.1');
+            return refs;
+        }
+        assert.equal(path, 'git/refs');
+        assert.deepEqual(data, { ref: 'refs/tags/v1.9.1', sha: after });
+        refs.push({ ref: data.ref, object: { type: 'commit', sha: data.sha } });
+    };
+    assert.equal(ensurePatchTag(patch, api).created, true);
+    assert.equal(ensurePatchTag(patch, api).created, false);
+    assert.equal(refs.length, 2);
+    assert.throws(() => ensurePatchTag({ ...patch, sha: before }, api), /conflicting/);
+    assert.throws(() => ensurePatchTag(patch, () => []), /Missing/);
+    assert.equal(refs.length, 2);
+});
+
+test('正式升版、普通推送和未实际补构建不能打开发 Tag，写权限仅在成功构建后使用', () => {
+    const basic = plan({ ...push(), inputs: { base_sha: before } }, '1.9.0', '1.9.1', 'workflow_dispatch');
+    for (const item of [plan(), plan(push(), '1.9.1', '1.10.0'), plan(push(), '1.9.1', '1.9.1', 'push', 102, 102), basic]) {
+        assert.throws(() => ensurePatchTag(item, () => assert.fail()), /patch Debug/);
+    }
+    const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const [readOnly, tag] = ci.split('\n  patch-tag:');
+    assert(!readOnly.includes('contents: write'));
+    for (const check of ['needs: [quality, debug]', "needs.quality.outputs.path == 'build'", "needs.debug.result == 'success'",
+        'needs.quality.outputs.sha == github.sha', 'node scripts/ci.mjs tag', 'contents: write']) assert(tag.includes(check));
+    assert(!ci.includes('release.mjs publish'));
+});
+
 test('临时分支只由独立指令触发，保留三段或四段版本', () => {
     for (const name of ['1.8.16', '1.8.16.1']) {
         const snapshot = planSnapshot({current:version(name),sha:after,snapshotId:'a1b2c3'});
@@ -65,7 +98,7 @@ test('上传计划按远端 develop 分流，跨位要求确认并提示正式�
     const upload = (name, extra={}) => planUpload({...args,current:version(name,104),...extra});
     assert.equal(upload('2.0.0').afterCI,'github-auto-merge-release');
     assert.equal(upload('1.10.0').afterCI,'github-auto-merge-release');
-    assert.equal(upload('1.9.1').afterCI,'report-only');
+    assert.equal(upload('1.9.1').afterCI,'tag-and-report');
     assert.equal(upload('1.9.1').branch,'develop');
     assert.equal(upload('1.9.1').requiresConfirmation,false);
     const cross = upload('1.10.1',{localPrevious:version('1.10.0.5',103)});
@@ -105,7 +138,7 @@ test('所有 PR 固定 head 只读检查，第四位不能通过远端检查', (
         assert.throws(() => plan(event,'1.8.15','2.1.1','pull_request'), /head SHA/);
     }
 });
-test('手动修复仅第一或第二位，必须提供原始基准，不能自动合并或发布', () => {
+test('前三位手动补构建必须提供原始基准，不能自动合并或发布', () => {
     const event={...push(),inputs:{repair_debug:'true',base_sha:before}};
     assert.equal(plan(event,'1.8.15','2.1.1','workflow_dispatch').debug,true);
     assert.equal(plan({...push(),inputs:{}},'1.8.15','2.1.1','workflow_dispatch').debug,false);

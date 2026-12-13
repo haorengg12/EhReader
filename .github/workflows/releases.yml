@@ -19,6 +19,8 @@ jobs:
     if: >-
       github.repository == 'haorengg12/EhReader' &&
       github.event.pull_request.merged == true &&
+      contains(github.event.pull_request.body, '<!-- ehreader-release ') &&
+      !contains(github.event.pull_request.body, '<!-- ehreader-sync ') &&
       github.event.pull_request.head.ref == 'develop' &&
       github.event.pull_request.head.repo.full_name == 'haorengg12/EhReader'
     runs-on: ubuntu-latest

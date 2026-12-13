@@ -52,8 +52,13 @@ flowchart TD
  ELIGIBLE -->|否| STOP
  PUSH --> CI{同 SHA 构建成功}
  CI -->|否| REC
- CI -->|是| REPORT[只汇报 CI 和附件]
- REPORT --> Z
+ CI -->|是| TAG[CI 创建或复核同 SHA 独立 Tag]
+ TAG -->|失败| REC
+ TAG -->|成功| REPORT[汇报标签与构建附件]
+ REPORT -->|默认| Z
+ REPORT -->|明确要求合入 master| SYNC[非发行 PR 绑定 head SHA，核对标签和必需门禁]
+ SYNC -->|未通过| STOP
+ SYNC -->|通过| SYNCED[Merge commit 同步，不发布 Release] --> Z
  PR --> GATE{GitHub 必需检查、发行资格及同 SHA 构建通过}
  GATE -->|等待中| GATE
  GATE -->|失败或冲突| STOP[停止合并并报告，复核受影响内容]
@@ -69,7 +74,7 @@ flowchart TD
 
 - 推 develop 时以远端基准的最左变化位分流，提交目标版本为三段。独立快照保留原版本，核对方法见[发布规范](RELEASE_POLICY.md#独立源码快照)。
 - 第一、二位确认版本并明确授权推 develop 后，助手创建 PR 并开启原生 Auto-merge。GitHub 等待门禁通过后合并并触发发行，无需二次合并确认。
-- 第三位只构建并汇报，第四位仅本地 ARM64 Debug。远端快照只由用户明确指定，单独核对新分支和提交。
+- 第三位构建后创建独立 Tag，非发行同步须单独授权，第四位仅本地 ARM64 Debug。远端快照只由用户明确指定，单独核对新分支和提交。
 - [版本专项校验](LOCAL_DEVELOPMENT.md#推送前的版本专项校验)仅影响本地重复构建，远端 CI 和正式发行检查照常执行。
 - 本地必要检查不因远端不运行 CI 而免除；失败、取消、NO-SOURCE、未运行分别记录。复用与恢复见开发流程，不绕过保护或强推。
 - 开启原生 Auto-merge 后 GitHub 可独立等待及合并；追加内容前先关闭，重新核验授权与新 SHA 后再开启，开启时的 SHA 匹配不永久锁定 PR。助手可交付等待状态，不承诺本地后台监控。

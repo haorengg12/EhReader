@@ -102,3 +102,30 @@ jobs:
             app/build/reports/
             app/build/test-results/
           if-no-files-found: warn
+
+  patch-tag:
+    name: Development Tag
+    needs: [quality, debug]
+    if: >-
+      github.repository == 'haorengg12/EhReader' &&
+      github.ref == 'refs/heads/develop' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.quality.result == 'success' && needs.debug.result == 'success' &&
+      needs.quality.outputs.path == 'build' && needs.quality.outputs.sha == github.sha
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.quality.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Create immutable patch tag without a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci.mjs tag

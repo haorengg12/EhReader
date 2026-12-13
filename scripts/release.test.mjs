@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVersion, validateEvent, validateHistory, validateCandidateEvent, validateCandidateVersion, validateReleaseTransition, releaseBody, REPO } from './release.mjs';
+import { parseVersion, validateEvent, validateHistory, validateCandidateEvent, validateCandidateVersion, validatePatchSync, validateReleaseTransition, releaseBody, REPO } from './release.mjs';
 const sha = 'a'.repeat(40);
 const event = () => ({ action: 'closed', number: 4, repository: { full_name: REPO }, pull_request: {
     merged: true, merge_commit_sha: sha,
@@ -25,6 +25,28 @@ test('missing, duplicate or stale head markers invalidate readiness and publicat
         e.action='opened';
         e.pull_request.merged=false;
         assert.throws(()=>validateCandidateEvent(e,'pull_request',sha),/marker/);
+    }
+});
+test('sync is bound to a unique head marker and can never publish', () => {
+    const e = event();
+    const pr = e.pull_request;
+    pr.body = '<!-- ehreader-sync ' + pr.head.sha + ' -->';
+    assert.throws(() => validateEvent(e, 'pull_request', sha), /sync marker/);
+    e.action = 'opened';
+    pr.merged = false;
+    assert.equal(validateCandidateEvent(e, 'pull_request', pr.head.sha), 'sync');
+    pr.body += event().pull_request.body;
+    assert.throws(() => validateCandidateEvent(e, 'pull_request', pr.head.sha), /marker/);
+});
+test('sync requires a new patch and an exact, unpublished development tag', () => {
+    const previous = { name: '1.9.0', code: 10823, tag: 'v1.9.0' };
+    const input = { previous, current: { name: '1.9.1', code: 1090100, tag: 'v1.9.1' },
+        sha, tagSha: sha, history: [previous], hasRelease: false };
+    validatePatchSync(input);
+    for (const change of [{ tagSha: false }, { tagSha: 'b'.repeat(40) }, { hasRelease: true },
+        { previous: input.current }, { current: { name: '1.10.0', code: 1100000 } },
+        { current: { name: '1.9.1.2', code: 1090102 } }]) {
+        assert.throws(() => validatePatchSync({ ...input, ...change }));
     }
 });
 test('only same-repository develop merge can publish exact merge SHA', () => {

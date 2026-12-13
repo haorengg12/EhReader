@@ -39,7 +39,8 @@ export function inspectDevelopmentRun(run, jobs, sha) {
 export function validateLivePR(pr, event) {
     assert.equal(pr.state, 'open', 'PR is no longer open');
     assert.equal(pr.merged, false, 'PR was already merged');
-    validateCandidateEvent({ ...event, pull_request: pr }, 'pull_request', event.pull_request.head.sha);
+    const mode = validateCandidateEvent({ ...event, pull_request: pr }, 'pull_request', event.pull_request.head.sha);
+    assert.equal(mode, validateCandidateEvent(event, 'pull_request', event.pull_request.head.sha), 'PR marker changed');
     assert.equal(pr.base.sha, event.pull_request.base.sha, 'PR base changed; refresh the branch and checks');
 }
 
@@ -47,7 +48,7 @@ export function validateLivePR(pr, event) {
 export async function waitForDevelopmentBuild({ event, api, readPush = originalVersionPush, sleep = setTimeout, now = Date.now,
     timeoutMs = 30 * 60 * 1000, intervalMs = 15000, report = console.log }) {
     const sha = event.pull_request.head.sha;
-    validateCandidateEvent(event, 'pull_request', sha);
+    const mode = validateCandidateEvent(event, 'pull_request', sha);
     assert(Number.isSafeInteger(event.number) && event.number > 0, 'PR number is required');
     const deadline = now() + timeoutMs;
     while (now() < deadline) {
@@ -61,7 +62,14 @@ export async function waitForDevelopmentBuild({ event, api, readPush = originalV
             report(`Development build ${run.id} attempt ${run.run_attempt}: ${status}`);
             if (status === 'success') {
                 const original = readPush(sha);
-                assert.equal(original.path, 'official', 'A patch build cannot authorize an official release');
+                if (mode === 'sync') {
+                    assert.equal(original.path, 'build', 'Only a patch build can authorize a non-release sync');
+                    const tags = jobs.filter(job => job.name === 'Development Tag');
+                    assert(tags.length === 1 && tags[0].run_id === run.id && tags[0].head_sha === sha &&
+                        tags[0].status === 'completed' && tags[0].conclusion === 'success', 'Missing successful Development Tag');
+                } else {
+                    assert.equal(original.path, 'official', 'A patch build cannot authorize an official release');
+                }
                 if (run.event === 'workflow_dispatch') {
                     assert.equal(run.display_title, `EhReader workflow_dispatch ${original.base}`, 'Repair base mismatch');
                 } else {

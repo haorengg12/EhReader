@@ -90,6 +90,22 @@ test('patch builds and incorrect manual repair baselines cannot qualify for rele
     assert.equal((await waitForDevelopmentBuild(repair('b'.repeat(40)))).sha,sha);
 });
 
+test('sync needs the patch route, same-head tag job and unchanged live intent', async () => {
+    const pr = event().pull_request;
+    pr.body = '<!-- ehreader-sync ' + sha + ' -->';
+    const tag = { ...jobs()[0], name: 'Development Tag' };
+    const setup = (jobList, livePR = pr) => {
+        const { options } = fixture({ jobList, livePR });
+        return { ...options, event: { ...event(), pull_request: pr }, readPush: () => ({ path: 'build', sha }) };
+    };
+    const valid = setup([...jobs(), tag]);
+    assert.equal((await waitForDevelopmentBuild(valid)).sha, sha);
+    await assert.rejects(waitForDevelopmentBuild({ ...valid, readPush: () => ({ path: 'official', sha }) }), /patch build/);
+    await assert.rejects(waitForDevelopmentBuild(setup(jobs())), /Development Tag/);
+    await assert.rejects(waitForDevelopmentBuild(setup([...jobs(), { ...tag, conclusion: 'skipped' }])), /Development Tag/);
+    await assert.rejects(waitForDevelopmentBuild(setup([...jobs(), tag], event().pull_request)), /marker changed/);
+});
+
 test('successful proof comes from exact run attempt and is rechecked before returning', async () => {
     const { options, calls } = fixture();
     assert.deepEqual(await waitForDevelopmentBuild(options), { sha, run: 101, attempt: 2,

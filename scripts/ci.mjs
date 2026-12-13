@@ -12,7 +12,7 @@ const validSha = sha => assert(shaPattern.test(sha || '') && !/^0+$/.test(sha), 
 const run = (program, args) => execFileSync(program, args, { encoding: 'utf8' }).trim();
 const git = (...args) => run('git', args);
 
-/** 事件身份和版本一起分流；所有 PR 仅基础校验，绝不创建开发 Tag。 */
+/** 事件身份和版本一起分流。PR 仅基础校验，开发 Tag 由第三位构建成功后的独立任务创建。 */
 export function planCI({ event, eventName, sha, repository, readVersion, isAncestor }) {
     assert.equal(repository, REPOSITORY);
     assert.equal(event.repository?.full_name, REPOSITORY);
@@ -84,6 +84,22 @@ export function originalVersionPush(head, {
     throw new Error('Invalid develop push history');
 }
 
+/** 只创建第三位轻量标签。只读核对已存在的引用，绝不移动或删除标签。 */
+export function ensurePatchTag(plan, api) {
+    const { sha, tag, version } = plan;
+    assert(plan.path === 'build' && plan.debug === true, 'Expected a patch Debug build');
+    validSha(sha);
+    assert.match(version, /^\d+\.\d+\.\d+$/);
+    assert.equal(tag, `v${version}`);
+    const ref = `refs/tags/${tag}`;
+    const lookup = () => api(`git/matching-refs/tags/${tag}`).find(item => item.ref === ref);
+    const existing = lookup();
+    if (!existing) api('git/refs', { ref, sha });
+    const target = (existing ?? lookup())?.object;
+    assert(target?.type === 'commit' && target.sha === sha, `Missing or conflicting ${ref}`);
+    return { tag, sha, created: !existing };
+}
+
 function fromEnvironment() {
     const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
     if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') event.ref = process.env.GITHUB_REF;
@@ -107,5 +123,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(plan).map(([key, value]) => `${key}=${value}`).join('\n') + '\n');
         console.log(JSON.stringify(plan, null, 2));
         if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Basic quality: ${plan.sha}\nVersion: ${plan.version} (${plan.code})\nPath: ${plan.path}; Debug: ${plan.debug}\nBase: ${plan.base || 'not used'}\n`);
-    } else throw new Error('Expected plan; development tags are disabled');
+    } else if (action === 'tag') {
+        const result = ensurePatchTag(plan, (path, data) => JSON.parse(run('gh', ['api',
+            `repos/${REPOSITORY}/${path}`, ...(data ? ['--method', 'POST', '-f', `ref=${data.ref}`, '-f', `sha=${data.sha}`] : [])])));
+        console.log(JSON.stringify(result));
+        if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `Development tag [${result.tag}](https://github.com/${REPOSITORY}/tree/${result.tag}) → ${result.sha}. No Release.\n`);
+    } else throw new Error('Expected plan or tag');
 }
